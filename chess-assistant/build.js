@@ -1,5 +1,5 @@
 /**
- * Скрипт сборки расширения Chess Assistant (PC версия v2.5)
+ * Скрипт сборки расширения Chess Assistant (PC версия v2.6)
  * Собирает проект в dist/, упаковывает в chess-assistant.xpi и очищает временную папку dist/
  */
 
@@ -13,7 +13,7 @@ const ROOT_DIR = __dirname;
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const XPI_PATH = path.join(ROOT_DIR, 'chess-assistant.xpi');
 
-console.log('🚀 [Build PC] Начало сборки Chess Assistant v2.5 (PC)...');
+console.log('🚀 [Build PC] Начало сборки Chess Assistant v2.6 (PC)...');
 
 // 1. Очистка и создание структуры dist/
 if (fs.existsSync(DIST_DIR)) {
@@ -43,7 +43,7 @@ console.log('📄 [Build PC] Обработка manifest.json...');
 const manifestRaw = fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8');
 const manifest = JSON.parse(manifestRaw);
 
-manifest.version = manifest.version || '2.5';
+manifest.version = manifest.version || '2.6';
 manifest.icons = {
   '48': 'icons/pawn.svg',
   '96': 'icons/pawn.svg'

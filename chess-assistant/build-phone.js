@@ -1,5 +1,5 @@
 /**
- * Скрипт сборки мобильной версии Chess Assistant (v2.5 • Mobile Lightspeed + WASM Turbo)
+ * Скрипт сборки мобильной версии Chess Assistant (v2.6 • Mobile Lightspeed + WASM Turbo)
  * Переключает единую кодовую базу в режим IS_MOBILE_BUILD = true,
  * оптимизирует стили под сенсорный экран, упаковывает в chess-assistant_phone.xpi
  * и синхронизирует файл скачивания в site/downloads/chess-assistant_phone.xpi.
@@ -17,7 +17,7 @@ const PHONE_DIR = path.join(ROOT_DIR, 'chess-assistant_phone');
 const XPI_PATH = path.join(PHONE_DIR, 'chess-assistant_phone.xpi');
 const SITE_DOWNLOAD_PATH = path.join(ROOT_DIR, 'site', 'downloads', 'chess-assistant_phone.xpi');
 
-console.log('⚡ [Phone Build] Сборка мобильной версии Chess Assistant v2.5...');
+console.log('⚡ [Phone Build] Сборка мобильной версии Chess Assistant v2.6...');
 
 // 1. Очистка и создание структуры
 if (fs.existsSync(PHONE_DIR)) {
@@ -42,7 +42,7 @@ const srcManifest = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'manifest.json
 const manifest = {
   manifest_version: 3,
   name: 'Шахматный Помощник (Mobile)',
-  version: srcManifest.version || '2.5',
+  version: srcManifest.version || '2.6',
   description: 'Мобильный шахматный плагин со Stockfish 19 WASM Lite',
   permissions: ['activeTab'],
   action: {
@@ -146,6 +146,14 @@ const mobileCssOverrides = `
   font-size: 11px !important;
   touch-action: manipulation !important;
   box-sizing: border-box !important;
+}
+.btn-speed-pill {
+  font-size: 9.5px !important;
+  padding: 4px 3px !important;
+  white-space: normal !important;
+  line-height: 1.15 !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
 }
 .btn-legit-pill {
   justify-content: space-between !important;

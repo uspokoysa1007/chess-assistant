@@ -1,5 +1,5 @@
 /**
- * ♟️ Chess Assistant v2.5 — TypeScript Описания Типов (Type Definitions)
+ * ♟️ Chess Assistant v2.6 — TypeScript Описания Типов (Type Definitions)
  *
  * Этот файл описывает структуры данных, которые используются
  * в скриптах расширения (content.js и background.js).
@@ -11,7 +11,7 @@ export type ChessSquare = string;
 /** Поддерживаемые шахматные площадки */
 export type PlatformId = "chesscom" | "lichess";
 
-/** Режим отображения стрелок на доске */
+/** Режим отображения стрелок на доске (также используется для MultiPV легит-режима) */
 export type ArrowMode = "multi1" | "multi3" | "multi5";
 
 /** Стиль меток на целевых клетках */

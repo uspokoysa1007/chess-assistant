@@ -23,6 +23,34 @@ function safeSetStorage(key, value) {
   } catch (_) {}
 }
 
+function getFenPositionKey(fen) {
+  if (typeof fen !== "string" || !fen.trim()) return "";
+  return fen.trim().split(/\s+/).slice(0, 4).join(" ");
+}
+
+function sendRuntimeMessage(payload) {
+  if (typeof browser !== "undefined" && browser.runtime && typeof browser.runtime.sendMessage === "function") {
+    return browser.runtime.sendMessage(payload);
+  }
+  return new Promise((resolve, reject) => {
+    if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+      try {
+        chrome.runtime.sendMessage(payload, (res) => {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message || "runtime.lastError"));
+          } else {
+            resolve(res);
+          }
+        });
+      } catch (err) {
+        reject(err);
+      }
+    } else {
+      resolve(null);
+    }
+  });
+}
+
 let boardObserver = null;
 let boardResizeObserver = null;
 let currentObservedBoard = null;
@@ -44,7 +72,7 @@ let currentRequestId = 0;
 
 // Язык интерфейса (RU / EN)
 const browserLang = (typeof navigator !== "undefined" && navigator.language) ? navigator.language : "en";
-let currentLang = safeGetStorage("chess_lang") || (browserLang.startsWith("ru") ? "ru" : "en");
+let currentLang = safeGetStorage("chess_lang") || (browserLang.toLowerCase().startsWith("ru") ? "ru" : "en");
 
 const TRANSLATIONS = {
   ru: {
@@ -67,13 +95,13 @@ const TRANSLATIONS = {
     advantageBlack: "Преимущество чёрных",
     inYourFavor: "(в твою пользу)",
     opponentAdvantage: "(в пользу соперника)",
-    bulletName: "Пуля (150мс)",
-    blitzName: "Блиц (~0.5с)",
-    rapidName: "Рапид",
-    ultraName: "Ультра (7с / 26х)",
-    bulletNamePhone: "Пуля (50мс)",
-    blitzNamePhone: "Блиц (100мс)",
-    rapidNamePhone: "Рапид (150мс)",
+    bulletName: "Пуля (150 мс)",
+    blitzName: "Блиц (500 мс / 11x)",
+    rapidName: "Рапид (14x)",
+    ultraName: "Ультра (7с / 26x)",
+    bulletNamePhone: "Пуля (50 мс / 8x)",
+    blitzNamePhone: "Блиц (100 мс / 9x)",
+    rapidNamePhone: "Рапид (150 мс / 11x)",
     premovesLabel: "Премувы",
     autoHintsLabel: "Стрелки после каждого хода",
     myTurnOnlyLabel: "Только мой ход",
@@ -106,11 +134,15 @@ const TRANSLATIONS = {
     legit2Title: "Легит 2 (~1350 ELO)",
     legit2Desc: "~75% точность",
     legitDelayLabel: "Мышление легита:",
+    legitMultiPVLabel: "MultiPV легита:",
+    legitMultiPV1Tip: "1 стрелка в режиме легит (MultiPV 1)",
+    legitMultiPV3Tip: "3 стрелки в режиме легит (MultiPV 3)",
+    legitMultiPV5Tip: "5 стрелок с бейджами в режиме легит (MultiPV 5)",
     amateurModeOn: "Легит включён",
     bulletShort: "Пуля",
     blitzShort: "Блиц",
     rapidShort: "Рапид",
-    ultraShort: "Ультра (7с)",
+    ultraShort: "Ультра",
     dragHandleTip: "Потяни, чтобы переместить",
     minimizeTip: "Свернуть / Развернуть",
     closeTip: "Закрыть",
@@ -143,13 +175,13 @@ const TRANSLATIONS = {
     advantageBlack: "Black is winning",
     inYourFavor: "(in your favor)",
     opponentAdvantage: "(opponent advantage)",
-    bulletName: "Bullet (150ms)",
-    blitzName: "Blitz (~0.5s)",
-    rapidName: "Rapid",
-    ultraName: "Ultra (7s / 26d)",
-    bulletNamePhone: "Bullet (50ms)",
-    blitzNamePhone: "Blitz (100ms)",
-    rapidNamePhone: "Rapid (150ms)",
+    bulletName: "Bullet (150 ms)",
+    blitzName: "Blitz (500 ms / 11x)",
+    rapidName: "Rapid (14x)",
+    ultraName: "Ultra (7s / 26x)",
+    bulletNamePhone: "Bullet (50 ms / 8x)",
+    blitzNamePhone: "Blitz (100 ms / 9x)",
+    rapidNamePhone: "Rapid (150 ms / 11x)",
     premovesLabel: "Premoves",
     autoHintsLabel: "Arrows after each move",
     myTurnOnlyLabel: "My turn only",
@@ -182,11 +214,15 @@ const TRANSLATIONS = {
     legit2Title: "Legit 2 (~1350 ELO)",
     legit2Desc: "~75% accuracy",
     legitDelayLabel: "Legit thinking time:",
+    legitMultiPVLabel: "Legit MultiPV:",
+    legitMultiPV1Tip: "1 arrow in legit mode (MultiPV 1)",
+    legitMultiPV3Tip: "3 arrows in legit mode (MultiPV 3)",
+    legitMultiPV5Tip: "5 arrows with badges in legit mode (MultiPV 5)",
     amateurModeOn: "Legit enabled",
     bulletShort: "Bullet",
     blitzShort: "Blitz",
     rapidShort: "Rapid",
-    ultraShort: "Ultra (7s)",
+    ultraShort: "Ultra",
     dragHandleTip: "Drag to move",
     minimizeTip: "Minimize / Expand",
     closeTip: "Close",
@@ -208,22 +244,61 @@ function t(key) {
 
 const SPEED_MODES = IS_MOBILE_BUILD
   ? {
-      bullet: { nameKey: "bulletShort", name: "Пуля", movetime: 50, depth: 8, debounce: 80, label: "Пуля (50мс • 8d)" },
-      blitz:  { nameKey: "blitzShort", name: "Блиц", movetime: 100, depth: 9, debounce: 100, label: "Блиц (100мс • 9d)" },
-      rapid:  { nameKey: "rapidShort", name: "Рапид", movetime: 150, depth: 11, debounce: 120, label: "Рапид (150мс • 11d)" }
+      bullet: { nameKey: "bulletShort", name: "Пуля", movetime: 50, depth: 8, debounce: 80, label: "Пуля (50 мс / 8x)" },
+      blitz:  { nameKey: "blitzShort", name: "Блиц", movetime: 100, depth: 9, debounce: 100, label: "Блиц (100 мс / 9x)" },
+      rapid:  { nameKey: "rapidShort", name: "Рапид", movetime: 150, depth: 11, debounce: 120, label: "Рапид (150 мс / 11x)" }
     }
   : {
-      bullet: { nameKey: "bulletShort", name: "Пуля", movetime: 150, depth: null, debounce: 50, label: "Пуля (150мс)" },
-      blitz:  { nameKey: "blitzShort", name: "Блиц", movetime: 500, depth: 11, debounce: 150, label: "Блиц (~0.5с)" },
-      rapid:  { nameKey: "rapidShort", name: "Рапид", movetime: null, depth: 14, debounce: 300, label: "Рапид" },
-      ultra:  { nameKey: "ultraShort", name: "Ультра (7с)", movetime: 7000, depth: 26, debounce: 300, label: "Ультра (7с • 26х)" }
+      bullet: { nameKey: "bulletShort", name: "Пуля", movetime: 150, depth: null, debounce: 50, label: "Пуля (150 мс)" },
+      blitz:  { nameKey: "blitzShort", name: "Блиц", movetime: 500, depth: 11, debounce: 150, label: "Блиц (500 мс / 11x)" },
+      rapid:  { nameKey: "rapidShort", name: "Рапид", movetime: null, depth: 14, debounce: 300, label: "Рапид (14x)" },
+      ultra:  { nameKey: "ultraShort", name: "Ультра", movetime: 7000, depth: 26, debounce: 300, label: "Ультра (7с / 26x)" }
     };
+
+function formatSpeedDuration(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
+  if (ms >= 1000) {
+    const sec = Number((ms / 1000).toFixed(2));
+    return `${sec}${t("unitSec")}`;
+  }
+  return `${Math.round(ms)} ${t("unitMs")}`;
+}
+
+function formatSpeedButtonLabel(modeKey) {
+  const cfg = SPEED_MODES[modeKey];
+  if (!cfg) return modeKey;
+  const baseName = t(cfg.nameKey);
+  const parts = [];
+  if (cfg.movetime) {
+    parts.push(formatSpeedDuration(cfg.movetime));
+  }
+  if (cfg.depth) {
+    parts.push(`${cfg.depth}x`);
+  }
+  return parts.length > 0 ? `${baseName} (${parts.join(" / ")})` : baseName;
+}
 
 // Настройки режимов (сохраняются безопасно через safeGetStorage)
 const rawArrowMode = safeGetStorage("chess_arrow_mode");
 let arrowMode = IS_MOBILE_BUILD
   ? "multi1"
   : ((rawArrowMode === "multi1" || rawArrowMode === "multi3" || rawArrowMode === "multi5") ? rawArrowMode : "multi3");
+
+const rawLegitArrowMode = safeGetStorage("chess_legit_arrow_mode");
+let legitArrowMode = (rawLegitArrowMode === "multi1" || rawLegitArrowMode === "multi3" || rawLegitArrowMode === "multi5")
+  ? rawLegitArrowMode
+  : "multi1";
+
+function getEffectiveArrowMode() {
+  if (amateurModeEnabled) return legitArrowMode;
+  return IS_MOBILE_BUILD ? "multi1" : arrowMode;
+}
+
+function arrowModeToMultiPV(mode) {
+  if (mode === "multi5") return 5;
+  if (mode === "multi1") return 1;
+  return 3;
+}
 
 const rawMarkerShape = safeGetStorage("chess_marker_shape");
 let markerShape = (rawMarkerShape === "square" || rawMarkerShape === "circle" || rawMarkerShape === "none")
@@ -324,6 +399,21 @@ function amateurPickMove(moves) {
   return candidates[candidates.length - 1];
 }
 
+/**
+ * Формирует список отображаемых ходов в Легит-режиме (MultiPV 1 / 3 / 5).
+ * Первым ходом ставится выбранный легит-ход, а остальные варианты дополняют выбор до count.
+ * @param {Array} moves
+ * @param {number} count
+ * @returns {Array}
+ */
+function amateurPickMoves(moves, count = 1) {
+  if (!moves || moves.length === 0) return [];
+  const picked = amateurPickMove(moves) || moves[0];
+  if (count <= 1) return [picked];
+  const others = moves.filter((m) => m.move !== picked.move);
+  return [picked, ...others].slice(0, count);
+}
+
 // Определение платформы: строго по домену, с fallback на хранилище
 function detectInitialPlatform() {
   const host = typeof location !== "undefined" ? location.hostname : "";
@@ -337,7 +427,7 @@ let currentPlatform = detectInitialPlatform();
 
 const MULTI3_COLORS = ["#000000", "#808080", "#ffffff"];
 const MULTI5_COLOR = "#000000";
-const PREMOVE_COLOR = IS_MOBILE_BUILD ? "#7c3aed" : "#22c55e";
+const PREMOVE_COLOR = "#7c3aed";
 
 // ==========================================
 // 1. АДАПТЕРЫ ПЛАТФОРМ (Chess.com & Lichess)
@@ -579,6 +669,10 @@ const Adapters = {
 
       // 3. Список ходов по приоритету селекторов
       if (moveNodes.length > 0) {
+        // При просмотре начальной позиции (ход 0) нет выделенного хода и нет подсветок — ходят белые
+        if (selectedIdx === -1 && getChesscomLastMoveHighlights(board).length === 0) {
+          return "w";
+        }
         return this.detectTurnFromMoveList(moveNodes, selectedIdx);
       }
 
@@ -587,8 +681,10 @@ const Adapters = {
     getCastlingAndEnPassant(board, grid, activeTurn = "w", fenRanks = "") {
       const moveNodes = findFirstNonEmptySelector(CHESSCOM_MOVE_SELECTORS);
       const selectedIdx = moveNodes.findIndex((n) => n.classList.contains("selected") || !!n.querySelector(".selected"));
-      const isViewingPast = selectedIdx !== -1 && selectedIdx + 1 < moveNodes.length;
-      const activePlyCount = selectedIdx !== -1 ? selectedIdx + 1 : moveNodes.length;
+      const highlights = getChesscomLastMoveHighlights(board);
+      const isAtInitialZeroPly = fenRanks === STANDARD_START_FEN_RANKS && selectedIdx === -1 && highlights.length === 0;
+      const isViewingPast = isAtInitialZeroPly || (selectedIdx !== -1 && selectedIdx + 1 < moveNodes.length);
+      const activePlyCount = isAtInitialZeroPly ? 0 : (selectedIdx !== -1 ? selectedIdx + 1 : moveNodes.length);
       const pieceCount = countGridPieces(grid);
       const currentUrl = typeof location !== "undefined" ? location.href : "";
       const urlChanged = Boolean(currentUrl && lastTrackedUrl && currentUrl !== lastTrackedUrl);
@@ -601,6 +697,10 @@ const Adapters = {
       lastTrackedUrl = currentUrl;
       if (!this.isDragging(board)) {
         lastPieceCount = pieceCount;
+      }
+
+      if (isAtInitialZeroPly) {
+        return { rights: "KQkq", enPassant: "-", fullMove: 1 };
       }
 
       if (!this.isDragging(board)) {
@@ -665,7 +765,6 @@ const Adapters = {
       if (rights === "") rights = "-";
 
       let enPassant = "-";
-      const highlights = getChesscomLastMoveHighlights(board);
       if (highlights.length >= 2) {
         const sqs = [];
         highlights.forEach((hl) => {
@@ -746,7 +845,7 @@ const Adapters = {
   lichess: {
     name: "Lichess",
     getBoardElement() {
-      return document.querySelector(".round__app cg-board, .main-board cg-board, .analyse__app cg-board, .puzzle-app cg-board, cg-board") ||
+      return document.querySelector(".round__app cg-board, .main-board cg-board, .analyse__app cg-board, .puzzle__board cg-board, .puzzle-app cg-board, cg-board") ||
              document.querySelector(".cg-wrap") ||
              document.querySelector("main.round cg-board");
     },
@@ -784,9 +883,14 @@ const Adapters = {
         const pieces = Array.from(board.querySelectorAll("piece:not(.dragging):not(.fading):not(.anim)")).filter(isElementVisible);
         for (const sq of lastMoves) {
           const sqRect = sq.getBoundingClientRect();
+          const sqCx = sqRect.left + sqRect.width / 2;
+          const sqCy = sqRect.top + sqRect.height / 2;
+          const tol = Math.max(6, sqRect.width * 0.35);
           const piece = pieces.find((p) => {
             const pr = p.getBoundingClientRect();
-            return Math.abs(pr.left - sqRect.left) < 6 && Math.abs(pr.top - sqRect.top) < 6;
+            const pCx = pr.left + pr.width / 2;
+            const pCy = pr.top + pr.height / 2;
+            return Math.abs(pCx - sqCx) < tol && Math.abs(pCy - sqCy) < tol;
           });
           if (piece) {
             if (piece.classList.contains("white")) return "b";
@@ -846,6 +950,9 @@ const Adapters = {
 
       // 3. Список ходов (учитываем активный полуход и сдвиг при ходе чёрных)
       if (moves.length > 0) {
+        if (activeIdx === -1 && board && queryVisibleElements(board, "square.last-move:not(.current-premove)").length === 0) {
+          return "w";
+        }
         return this.detectTurnFromMoveList(moves, activeIdx);
       }
 
@@ -854,8 +961,10 @@ const Adapters = {
     getCastlingAndEnPassant(board, grid, activeTurn = "w", fenRanks = "") {
       const moveNodes = findFirstNonEmptySelector(LICHESS_MOVE_SELECTORS);
       const activeIdx = moveNodes.findIndex((n) => n.classList.contains("active"));
-      const isViewingPast = activeIdx !== -1 && activeIdx + 1 < moveNodes.length;
-      const activePlyCount = activeIdx !== -1 ? activeIdx + 1 : moveNodes.length;
+      const lastMoves = board ? queryVisibleElements(board, "square.last-move:not(.current-premove)") : [];
+      const isAtInitialZeroPly = fenRanks === STANDARD_START_FEN_RANKS && activeIdx === -1 && lastMoves.length === 0;
+      const isViewingPast = isAtInitialZeroPly || (activeIdx !== -1 && activeIdx + 1 < moveNodes.length);
+      const activePlyCount = isAtInitialZeroPly ? 0 : (activeIdx !== -1 ? activeIdx + 1 : moveNodes.length);
       const pieceCount = countGridPieces(grid);
       const currentUrl = typeof location !== "undefined" ? location.href : "";
       const urlChanged = Boolean(currentUrl && lastTrackedUrl && currentUrl !== lastTrackedUrl);
@@ -868,6 +977,10 @@ const Adapters = {
       lastTrackedUrl = currentUrl;
       if (!this.isDragging(board)) {
         lastPieceCount = pieceCount;
+      }
+
+      if (isAtInitialZeroPly) {
+        return { rights: "KQkq", enPassant: "-", fullMove: 1 };
       }
 
       if (!this.isDragging(board)) {
@@ -922,8 +1035,7 @@ const Adapters = {
       if (rights === "") rights = "-";
 
       let enPassant = "-";
-      const lastMoves = queryVisibleElements(board || document, "square.last-move:not(.current-premove)");
-      if (lastMoves.length >= 2) {
+      if (board && lastMoves.length >= 2) {
         const bRect = board.getBoundingClientRect();
         const sqW = bRect.width / 8;
         const sqH = bRect.height / 8;
@@ -1113,8 +1225,8 @@ class ChessSimulator {
     this.turn = parts[1] === "b" ? "b" : "w";
     this.castling = parts[2] || "-";
     this.ep = parts[3] || "-";
-    this.half = parseInt(parts[4] || "0", 10);
-    this.full = parseInt(parts[5] || "1", 10);
+    this.half = parseInt(parts[4] || "0", 10) || 0;
+    this.full = parseInt(parts[5] || "1", 10) || 1;
   }
 
   static sqToCoord(sq) {
@@ -1251,8 +1363,9 @@ class ChessSimulator {
 
   makeMove(uci) {
     if (!uci || uci.length < 4) return false;
-    const fromCoord = ChessSimulator.sqToCoord(uci.slice(0, 2));
-    const toCoord = ChessSimulator.sqToCoord(uci.slice(2, 4));
+    const uciLower = uci.toLowerCase();
+    const fromCoord = ChessSimulator.sqToCoord(uciLower.slice(0, 2));
+    const toCoord = ChessSimulator.sqToCoord(uciLower.slice(2, 4));
     if (!fromCoord || !toCoord) return false;
     if (fromCoord.r === toCoord.r && fromCoord.f === toCoord.f) return false;
 
@@ -1270,7 +1383,7 @@ class ChessSimulator {
       return false;
     }
 
-    const rawPromo = uci[4] ? uci[4].toLowerCase() : null;
+    const rawPromo = uciLower[4] || null;
     if (rawPromo && !["q", "r", "b", "n"].includes(rawPromo)) return false;
     const promo = rawPromo ? (isPieceWhite ? rawPromo.toUpperCase() : rawPromo) : null;
 
@@ -1310,7 +1423,7 @@ class ChessSimulator {
       } else if (absDf === 1 && dr === dir) {
         if (savedTarget) {
           // Обычное взятие по диагонали
-        } else if (uci.slice(2, 4) === this.ep) {
+        } else if (uciLower.slice(2, 4) === this.ep) {
           const expectedOppPawn = isPieceWhite ? "p" : "P";
           if (this.board[fromCoord.r][toCoord.f] !== expectedOppPawn) return false;
           epCapturedPos = { r: fromCoord.r, f: toCoord.f };
@@ -1337,28 +1450,28 @@ class ChessSimulator {
           // Обычный ход короля
         } else if (dr === 0 && absDf === 2) {
           if (this.isAttacked(fromCoord.r, fromCoord.f, opponentColor)) return false;
-          if (piece === "K" && uci === "e1g1") {
+          if (piece === "K" && uciLower === "e1g1") {
             if (!this.castling.includes("K") || this.board[7][7] !== "R") return false;
             if (this.board[7][5] !== null || this.board[7][6] !== null) return false;
             if (this.isAttacked(7, 5, "b")) return false;
             castlingRookFrom = { r: 7, f: 7 };
             castlingRookTo = { r: 7, f: 5 };
             castlingRookPiece = "R";
-          } else if (piece === "K" && uci === "e1c1") {
+          } else if (piece === "K" && uciLower === "e1c1") {
             if (!this.castling.includes("Q") || this.board[7][0] !== "R") return false;
             if (this.board[7][1] !== null || this.board[7][2] !== null || this.board[7][3] !== null) return false;
             if (this.isAttacked(7, 3, "b")) return false;
             castlingRookFrom = { r: 7, f: 0 };
             castlingRookTo = { r: 7, f: 3 };
             castlingRookPiece = "R";
-          } else if (piece === "k" && uci === "e8g8") {
+          } else if (piece === "k" && uciLower === "e8g8") {
             if (!this.castling.includes("k") || this.board[0][7] !== "r") return false;
             if (this.board[0][5] !== null || this.board[0][6] !== null) return false;
             if (this.isAttacked(0, 5, "w")) return false;
             castlingRookFrom = { r: 0, f: 7 };
             castlingRookTo = { r: 0, f: 5 };
             castlingRookPiece = "r";
-          } else if (piece === "k" && uci === "e8c8") {
+          } else if (piece === "k" && uciLower === "e8c8") {
             if (!this.castling.includes("q") || this.board[0][0] !== "r") return false;
             if (this.board[0][1] !== null || this.board[0][2] !== null || this.board[0][3] !== null) return false;
             if (this.isAttacked(0, 3, "w")) return false;
@@ -1561,7 +1674,7 @@ function isPositionOutdated(fen, myColor, reqId) {
   const liveBoard = getBoardElement();
   if (!liveBoard) return true;
   const liveFEN = parseBoardToFEN(liveBoard);
-  if (liveFEN && liveFEN !== fen) {
+  if (liveFEN && getFenPositionKey(liveFEN) !== getFenPositionKey(fen)) {
     return true;
   }
   const liveTurn = detectTurn(liveBoard);
@@ -1612,9 +1725,9 @@ function requestMovesFromBackground(fen, cfg = {}) {
   return new Promise((resolve) => {
     let resolved = false;
     let timeoutId = null;
-    const defaultPV = IS_MOBILE_BUILD
-      ? (amateurModeEnabled ? 5 : 1)
-      : (arrowMode === "multi5" ? 5 : (arrowMode === "multi1" ? 1 : 3));
+    const defaultPV = amateurModeEnabled
+      ? 5
+      : arrowModeToMultiPV(getEffectiveArrowMode());
 
     const useHistory = Boolean(
       cfg.useGameHistory &&
@@ -1634,8 +1747,7 @@ function requestMovesFromBackground(fen, cfg = {}) {
       multiPV: cfg.multiPV || defaultPV
     };
 
-    extApi.runtime.sendMessage(payload, (res) => {
-      const hadRuntimeError = !!(extApi.runtime && extApi.runtime.lastError);
+    const finish = (res, hadError = false) => {
       if (!resolved) {
         resolved = true;
         if (timeoutId) clearTimeout(timeoutId);
@@ -1643,8 +1755,8 @@ function requestMovesFromBackground(fen, cfg = {}) {
           resolve(res);
         } else {
           resolve({
-            cancelled: hadRuntimeError,
-            timedOut: hadRuntimeError,
+            cancelled: hadError,
+            timedOut: hadError,
             moves: [],
             ponderMove: null,
             bestMove: null,
@@ -1652,7 +1764,11 @@ function requestMovesFromBackground(fen, cfg = {}) {
           });
         }
       }
-    });
+    };
+
+    sendRuntimeMessage(payload)
+      .then((res) => finish(res, false))
+      .catch(() => finish(null, true));
 
     const bgLimit = cfg.movetime
       ? Math.max(4500, cfg.movetime + 4000)
@@ -2093,32 +2209,9 @@ function drawAllVisuals({ moves = [], premoveMove = null, activeTurn = "w", oppM
     return;
   }
 
-  // На мобильной версии всегда показываем 1 самую чёткую стрелку
-  if (IS_MOBILE_BUILD) {
-    if (validMoves.length > 0) {
-      const best = validMoves[0];
-      const start = getSquareBox(best.move.slice(0, 2), squareSize, dpr, isFlipped);
-      const end = getSquareBox(best.move.slice(2, 4), squareSize, dpr, isFlipped);
-      const arrowColor = "#000000";
+  const effectiveMode = getEffectiveArrowMode();
 
-      drawSquareMarker(ctx, start, arrowColor, dpr);
-      drawSquareMarker(ctx, end, arrowColor, dpr);
-      drawArrow(ctx, start, end, arrowColor, dpr);
-      drawBadge(ctx, end, best.score, arrowColor, dpr, "top-center", 0, activeTurn, best.move);
-    } else if (hasPremove) {
-      const pStart = getSquareBox(premoveMove.slice(0, 2), squareSize, dpr, isFlipped);
-      const pEnd = getSquareBox(premoveMove.slice(2, 4), squareSize, dpr, isFlipped);
-      drawSquareMarker(ctx, pStart, PREMOVE_COLOR, dpr);
-      drawSquareMarker(ctx, pEnd, PREMOVE_COLOR, dpr);
-      drawArrow(ctx, pStart, pEnd, PREMOVE_COLOR, dpr);
-      if (getPromoSuffix(premoveMove, false)) {
-        drawBadge(ctx, pEnd, null, PREMOVE_COLOR, dpr, "top-center", 0, activeTurn, premoveMove);
-      }
-    }
-    return;
-  }
-
-  if (arrowMode === "multi5" && validMoves.length > 0) {
+  if (effectiveMode === "multi5" && validMoves.length > 0) {
     const items = validMoves.slice(0, 5).map((m, idx) => ({
       move: m.move,
       start: getSquareBox(m.move.slice(0, 2), squareSize, dpr, isFlipped),
@@ -2151,8 +2244,8 @@ function drawAllVisuals({ moves = [], premoveMove = null, activeTurn = "w", oppM
     return;
   }
 
-  // Режим: 1 стрелка (только лучший ход)
-  if (arrowMode === "multi1" && validMoves.length > 0) {
+  // Режим: 1 стрелка (только лучший / выбранный ход)
+  if (effectiveMode === "multi1" && validMoves.length > 0) {
     const best = validMoves[0];
     const start = getSquareBox(best.move.slice(0, 2), squareSize, dpr, isFlipped);
     const end = getSquareBox(best.move.slice(2, 4), squareSize, dpr, isFlipped);
@@ -2396,7 +2489,7 @@ function handleBoardInteractionEnd() {
     if (!board || isInteractingWithBoard(board)) return;
     if (!isAutoHintEnabled) return;
     const fen = parseBoardToFEN(board);
-    if (fen && fen !== lastAnalyzedFEN) {
+    if (fen && getFenPositionKey(fen) !== getFenPositionKey(lastAnalyzedFEN)) {
       requestBestMoves();
     }
   }, 80);
@@ -2412,7 +2505,7 @@ function scheduleFollowUpCheck() {
     const b = getBoardElement();
     if (!b || isInteractingWithBoard(b) || isBoardAnimating(b)) return;
     const freshFen = parseBoardToFEN(b);
-    if (freshFen && freshFen !== lastAnalyzedFEN) {
+    if (freshFen && getFenPositionKey(freshFen) !== getFenPositionKey(lastAnalyzedFEN)) {
       requestBestMoves();
     }
   }, 350);
@@ -2442,7 +2535,8 @@ async function requestBestMoves() {
 
   const fen = parseBoardToFEN(board);
   if (!fen) return;
-  if (fen === lastAnalyzedFEN) return;
+  const fenKey = getFenPositionKey(fen);
+  if (fenKey && fenKey === getFenPositionKey(lastAnalyzedFEN)) return;
   lastAnalyzedFEN = fen;
   scheduleFollowUpCheck();
 
@@ -2488,7 +2582,7 @@ async function requestBestMoves() {
 
     if (reqId !== currentRequestId || !isAutoHintEnabled || !isPremovesEnabled || !isOnlyMyTurnEnabled) return;
     if (!oppRes || oppRes.cancelled) {
-      if (lastAnalyzedFEN === fen) lastAnalyzedFEN = "";
+      if (getFenPositionKey(lastAnalyzedFEN) === fenKey) lastAnalyzedFEN = "";
       if (output) output.innerText = t("oppTurnWait");
       return;
     }
@@ -2506,7 +2600,7 @@ async function requestBestMoves() {
       return;
     }
 
-    const candidatePremove = oppMoves[0].ponder;
+    const candidatePremove = oppRes.ponderMove || oppMoves[0].ponder;
     if (!candidatePremove || candidatePremove.length < 4) {
       if (output) output.innerText = t("oppTurnWait");
       return;
@@ -2598,6 +2692,9 @@ async function requestBestMoves() {
         }
         const bScore = branchRes?.moves?.[0]?.score;
         if (!branchRes || branchRes.cancelled) {
+          if (branchRes && branchRes.timedOut && getFenPositionKey(lastAnalyzedFEN) === fenKey) {
+            lastAnalyzedFEN = "";
+          }
           isPremoveSafe = false;
           break;
         }
@@ -2671,9 +2768,9 @@ async function requestBestMoves() {
     }
   }
 
-  const targetMultiPV = IS_MOBILE_BUILD
-    ? (amateurModeEnabled ? 5 : 1)
-    : (amateurModeEnabled ? 5 : (arrowMode === "multi5" ? 5 : (arrowMode === "multi3" ? 3 : 1)));
+  const targetMultiPV = amateurModeEnabled
+    ? 5
+    : arrowModeToMultiPV(getEffectiveArrowMode());
 
   const searchStartedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
   const res = await requestMovesFromBackground(fen, {
@@ -2703,7 +2800,7 @@ async function requestBestMoves() {
     const liveBoard = getBoardElement();
     if (liveBoard) {
       const liveFEN = parseBoardToFEN(liveBoard);
-      if (liveFEN && liveFEN !== fen) {
+      if (liveFEN && getFenPositionKey(liveFEN) !== fenKey) {
         lastAnalyzedFEN = "";
         requestBestMoves();
         return;
@@ -2733,19 +2830,18 @@ function formatMovesLog(moves, activeTurn, isFlipped) {
     return whoText ? ` [${s} • ${whoText}]` : ` [${s}]`;
   };
 
-  if (IS_MOBILE_BUILD) {
-    const m = moves[0];
-    const scorePart = formatScorePart(m.score, "M");
-    return `${t("bestMovePhone")} ${formatMoveArrowText(m.move)}${scorePart}`;
-  }
+  const effectiveMode = getEffectiveArrowMode();
 
-  if (arrowMode === "multi1") {
+  if (effectiveMode === "multi1") {
     const m = moves[0];
     const scorePart = formatScorePart(m.score, "M");
+    if (IS_MOBILE_BUILD && !amateurModeEnabled) {
+      return `${t("bestMovePhone")} ${formatMoveArrowText(m.move)}${scorePart}`;
+    }
     return `#1: ${formatMoveArrowText(m.move)}${scorePart}`;
   }
 
-  if (arrowMode === "multi5") {
+  if (effectiveMode === "multi5") {
     return moves.slice(0, 5).map((m, i) => {
       const scorePart = formatScorePart(m.score, "#M");
       return `#${i + 1}: ${formatMoveArrowText(m.move)}${scorePart}`;
@@ -2761,8 +2857,9 @@ function formatMovesLog(moves, activeTurn, isFlipped) {
 
 function onAnalysisReceived(res, fen, isOpponentTurn, reqId) {
   if (reqId !== undefined && reqId !== currentRequestId) return;
+  const fenKey = getFenPositionKey(fen);
   if (!res || res.cancelled) {
-    if (lastAnalyzedFEN === fen) lastAnalyzedFEN = "";
+    if (getFenPositionKey(lastAnalyzedFEN) === fenKey) lastAnalyzedFEN = "";
     if (res && res.timedOut) {
       const output = document.getElementById("chess-assistant-output");
       if (output && isAutoHintEnabled) output.innerText = t("readyMsg");
@@ -2779,9 +2876,10 @@ function onAnalysisReceived(res, fen, isOpponentTurn, reqId) {
   if (!board) return;
 
   const currentFEN = parseBoardToFEN(board);
-  if (fen && currentFEN && fen !== currentFEN) {
+  const currentKey = getFenPositionKey(currentFEN);
+  if (fenKey && currentKey && fenKey !== currentKey) {
     console.log("[Chess Assistant] Устаревший расчёт проигнорирован.");
-    if (currentFEN !== lastAnalyzedFEN && !isInteractingWithBoard(board)) {
+    if (currentKey !== getFenPositionKey(lastAnalyzedFEN) && !isInteractingWithBoard(board)) {
       requestBestMoves();
     }
     return;
@@ -2805,12 +2903,10 @@ function onAnalysisReceived(res, fen, isOpponentTurn, reqId) {
 
   let displayMoves = moves;
   if (amateurModeEnabled && moves.length > 0 && !isOpponentTurn) {
-    const picked = amateurPickMove(moves);
-    if (picked && picked.move !== moves[0].move) {
-      displayMoves = [picked];
-      console.log(`[Легит] Выбран ход: ${picked.move} (вместо лучшего ${moves[0].move})`);
-    } else {
-      displayMoves = [moves[0]];
+    const legitCount = arrowModeToMultiPV(legitArrowMode);
+    displayMoves = amateurPickMoves(moves, legitCount);
+    if (displayMoves[0] && displayMoves[0].move !== moves[0].move) {
+      console.log(`[Легит PV=${legitCount}] Выбран ход: ${displayMoves[0].move} (вместо лучшего ${moves[0].move})`);
     }
   }
 
@@ -2840,6 +2936,18 @@ function onAnalysisReceived(res, fen, isOpponentTurn, reqId) {
 // ==========================================
 // 6. MutationObserver
 // ==========================================
+function isOwnOverlayMutation(mutations) {
+  if (!Array.isArray(mutations) || mutations.length === 0) return false;
+  return mutations.every((m) => {
+    if (m.target && m.target.id === "chess-canvas-overlay") return true;
+    if (m.type === "childList") {
+      const changedNodes = [...Array.from(m.addedNodes || []), ...Array.from(m.removedNodes || [])];
+      return changedNodes.length > 0 && changedNodes.every((n) => n && n.id === "chess-canvas-overlay");
+    }
+    return false;
+  });
+}
+
 function setupBoardObserver() {
   const board = getBoardElement();
   if (!board) {
@@ -2851,6 +2959,15 @@ function setupBoardObserver() {
       boardResizeObserver.disconnect();
       boardResizeObserver = null;
     }
+    if (currentObservedBoard !== null) {
+      ++currentRequestId;
+      clearTimeout(followUpCheckTimer);
+      clearTimeout(debounceTimer);
+      lastAnalyzedFEN = "";
+      lastRenderedState = null;
+      lastBoardFlipped = null;
+      resetGameTracking();
+    }
     currentObservedBoard = null;
     const staleCanvas = document.getElementById("chess-canvas-overlay");
     if (staleCanvas) staleCanvas.remove();
@@ -2861,11 +2978,19 @@ function setupBoardObserver() {
     if (boardObserver) {
       boardObserver.disconnect();
     }
+    ++currentRequestId;
+    clearTimeout(followUpCheckTimer);
+    clearTimeout(debounceTimer);
+    lastAnalyzedFEN = "";
+    lastRenderedState = null;
+    resetGameTracking();
     currentObservedBoard = board;
     observeBoardResize(board);
     lastBoardFlipped = isBoardFlipped(board);
 
-    boardObserver = new MutationObserver(() => {
+    boardObserver = new MutationObserver((mutations) => {
+      if (isOwnOverlayMutation(mutations)) return;
+
       const nowFlipped = isBoardFlipped(board);
       if (lastBoardFlipped !== null && nowFlipped !== lastBoardFlipped) {
         lastBoardFlipped = nowFlipped;
@@ -3041,15 +3166,15 @@ function createWidget() {
 
   const speedButtonsHtml = IS_MOBILE_BUILD
     ? `
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'bullet' ? 'active' : ''}" data-speed="bullet">${t("bulletNamePhone")}</button>
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'blitz' ? 'active' : ''}" data-speed="blitz">${t("blitzNamePhone")}</button>
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'rapid' ? 'active' : ''}" data-speed="rapid">${t("rapidNamePhone")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'bullet' ? 'active' : ''}" data-speed="bullet">${formatSpeedButtonLabel("bullet")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'blitz' ? 'active' : ''}" data-speed="blitz">${formatSpeedButtonLabel("blitz")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'rapid' ? 'active' : ''}" data-speed="rapid">${formatSpeedButtonLabel("rapid")}</button>
       `
     : `
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'bullet' ? 'active' : ''}" data-speed="bullet">${t("bulletName")}</button>
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'blitz' ? 'active' : ''}" data-speed="blitz">${t("blitzName")}</button>
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'rapid' ? 'active' : ''}" data-speed="rapid">${t("rapidName")}</button>
-          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'ultra' ? 'active' : ''}" data-speed="ultra">${t("ultraName")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'bullet' ? 'active' : ''}" data-speed="bullet">${formatSpeedButtonLabel("bullet")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'blitz' ? 'active' : ''}" data-speed="blitz">${formatSpeedButtonLabel("blitz")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'rapid' ? 'active' : ''}" data-speed="rapid">${formatSpeedButtonLabel("rapid")}</button>
+          <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'ultra' ? 'active' : ''}" data-speed="ultra">${formatSpeedButtonLabel("ultra")}</button>
       `;
 
   const widget = document.createElement("div");
@@ -3060,10 +3185,10 @@ function createWidget() {
       <h3>
         <span>${IS_MOBILE_BUILD ? t("titlePhone") : t("title")}</span>
         <span class="badge">${IS_MOBILE_BUILD ? "3650 ELO" : "4050 ELO"}</span>
-        <button id="btn-settings-widget" class="btn-settings" title="${t("settingsTitle")}">&#9881;</button>
+        <button type="button" id="btn-settings-widget" class="btn-settings" title="${t("settingsTitle")}">&#9881;</button>
       </h3>
       <div class="header-controls">
-        <button id="btn-minimize-widget" class="btn-minimize" title="${t("minimizeTip")}">${isMinimized ? "+" : "_"}</button>
+        <button type="button" id="btn-minimize-widget" class="btn-minimize" title="${t("minimizeTip")}">${isMinimized ? "+" : "_"}</button>
       </div>
     </div>
 
@@ -3082,7 +3207,7 @@ function createWidget() {
       <div id="chess-settings-panel" class="widget-settings-panel" style="display: none;">
         <div class="settings-panel-header">
           <span>${t("settingsTitle")}</span>
-          <button id="btn-close-settings" class="btn-panel-close" title="${t("closeTip")}">&#x2715;</button>
+          <button type="button" id="btn-close-settings" class="btn-panel-close" title="${t("closeTip")}">&#x2715;</button>
         </div>
 
         <!-- 0. Выбор языка (Language: RU / EN) -->
@@ -3142,6 +3267,18 @@ function createWidget() {
             <button type="button" class="btn-style-pill btn-delay-pill ${legitDelay === '5000' ? 'active' : ''}" data-delay="5000" title="${t("delayPrefix")} 5 ${t("unitSec")}">5 ${t("unitSec")}</button>
           </div>
         </div>
+
+        <!-- 5. MultiPV для Легит-режима (1 / 3 / 5) -->
+        <div class="setting-item" style="margin-top: 8px;">
+          <div class="setting-label-row">
+            <span>${t("legitMultiPVLabel")}</span>
+          </div>
+          <div class="style-buttons-row">
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi1' ? 'active' : ''}" data-legit-multipv="multi1" title="${t("legitMultiPV1Tip")}">MultiPV 1</button>
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi3' ? 'active' : ''}" data-legit-multipv="multi3" title="${t("legitMultiPV3Tip")}">MultiPV 3</button>
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi5' ? 'active' : ''}" data-legit-multipv="multi5" title="${t("legitMultiPV5Tip")}">MultiPV 5</button>
+          </div>
+        </div>
       </div>
 
       <!-- Мини-полоска преимущества внутри виджета -->
@@ -3180,10 +3317,10 @@ function createWidget() {
 
       <div class="chess-controls-group">
         <div class="chess-row">
-          <button id="btn-refresh-hints" class="primary" title="${t("refreshTip")}">
+          <button type="button" id="btn-refresh-hints" class="primary" title="${t("refreshTip")}">
             ${t("refreshBtn")}
           </button>
-          <button id="btn-toggle-hints" class="btn-toggle-hints ${isAutoHintEnabled ? "" : "hints-off"}" title="${t("toggleTip")}">
+          <button type="button" id="btn-toggle-hints" class="btn-toggle-hints ${isAutoHintEnabled ? "" : "hints-off"}" title="${t("toggleTip")}">
             ${isAutoHintEnabled ? t("disableBtn") : t("enableBtn")}
           </button>
         </div>
@@ -3212,7 +3349,12 @@ function createWidget() {
 
   const savedR = safeGetStorage("chess_widget_pos_r");
   const savedB = safeGetStorage("chess_widget_pos_b");
-  if (savedR && savedB) {
+  const hasValidSavedPos = Boolean(
+    savedR && savedB &&
+    Number.isFinite(parseFloat(savedR)) &&
+    Number.isFinite(parseFloat(savedB))
+  );
+  if (hasValidSavedPos) {
     widget.style.setProperty("right", savedR, "important");
     widget.style.setProperty("bottom", savedB, "important");
     widget.style.setProperty("left", "auto", "important");
@@ -3227,7 +3369,7 @@ function createWidget() {
     if (minBtn) minBtn.innerText = "+";
   }
 
-  if (savedR && savedB) {
+  if (hasValidSavedPos) {
     requestAnimationFrame(() => {
       clampWidgetPosition();
     });
@@ -3322,16 +3464,45 @@ function createWidget() {
       widget.querySelectorAll("[data-arrow-mode]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
 
+      // Если сейчас включён Легит-режим, синхронизируем и его MultiPV, чтобы переключение сразу сработало на доске
+      if (amateurModeEnabled) {
+        legitArrowMode = arrowMode;
+        safeSetStorage("chess_legit_arrow_mode", legitArrowMode);
+        widget.querySelectorAll("[data-legit-multipv]").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-legit-multipv") === legitArrowMode);
+        });
+      }
+
       ++currentRequestId;
       clearTimeout(followUpCheckTimer);
       clearOverlay();
       lastRenderedState = null;
-      const targetPV = amateurModeEnabled ? 5 : (arrowMode === "multi5" ? 5 : (arrowMode === "multi1" ? 1 : 3));
-      extApi.runtime.sendMessage({ type: "SET_MULTIPV", multiPV: targetPV }, () => {
-        if (extApi.runtime && extApi.runtime.lastError) { /* silent */ }
-      });
+      const targetPV = amateurModeEnabled ? 5 : arrowModeToMultiPV(arrowMode);
+      sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: targetPV }).catch(() => {});
       lastAnalyzedFEN = "";
       requestBestMoves();
+    });
+  });
+
+  widget.querySelectorAll("[data-legit-multipv]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const mode = btn.getAttribute("data-legit-multipv");
+      legitArrowMode = (mode === "multi5" || mode === "multi3") ? mode : "multi1";
+      safeSetStorage("chess_legit_arrow_mode", legitArrowMode);
+
+      widget.querySelectorAll("[data-legit-multipv]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-legit-multipv") === legitArrowMode);
+      });
+
+      if (amateurModeEnabled) {
+        ++currentRequestId;
+        clearTimeout(followUpCheckTimer);
+        clearOverlay();
+        lastRenderedState = null;
+        lastAnalyzedFEN = "";
+        requestBestMoves();
+      }
     });
   });
 
@@ -3356,6 +3527,9 @@ function createWidget() {
         });
         widget.querySelectorAll("[data-speed]").forEach((b) => b.classList.remove("active"));
       }
+
+      const targetPV = amateurModeEnabled ? 5 : arrowModeToMultiPV(getEffectiveArrowMode());
+      sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: targetPV }).catch(() => {});
 
       ++currentRequestId;
       clearTimeout(followUpCheckTimer);
@@ -3408,6 +3582,7 @@ function createWidget() {
           amateurModeEnabled = false;
           safeSetStorage("chess_amateur_mode", "off");
           widget.querySelectorAll("[data-legit]").forEach((b) => b.classList.remove("active"));
+          sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: arrowModeToMultiPV(getEffectiveArrowMode()) }).catch(() => {});
         }
 
         widget.querySelectorAll("[data-speed]").forEach((b) => b.classList.remove("active"));
@@ -3460,13 +3635,18 @@ function createWidget() {
       return;
     }
 
-    if (!board || !parseBoardToFEN(board)) {
+    if (!board) {
       if (out) out.innerText = t("boardNotFoundWarn");
       return;
     }
 
     if (isInteractingWithBoard(board)) {
       if (out) out.innerText = t("readyMsg");
+      return;
+    }
+
+    if (!isBoardAnimating(board) && !parseBoardToFEN(board)) {
+      if (out) out.innerText = t("boardNotFoundWarn");
       return;
     }
 
@@ -3603,17 +3783,24 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     }
   }, { capture: true, passive: true });
 
+  window.addEventListener("pointermove", (e) => {
+    if (isUserInteractingWithBoard && e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      handleBoardInteractionEnd();
+    }
+  }, { capture: true, passive: true });
   window.addEventListener("pointerup", handleBoardInteractionEnd, { capture: true, passive: true });
   window.addEventListener("pointercancel", handleBoardInteractionEnd, { capture: true, passive: true });
+  window.addEventListener("mouseup", handleBoardInteractionEnd, { capture: true, passive: true });
   window.addEventListener("contextmenu", handleBoardInteractionEnd, { capture: true, passive: true });
   window.addEventListener("touchend", handleBoardInteractionEnd, { capture: true, passive: true });
+  window.addEventListener("touchcancel", handleBoardInteractionEnd, { capture: true, passive: true });
 
   if (typeof extApi !== "undefined" && extApi.runtime && extApi.runtime.onMessage) {
     extApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
-      if (request.type === "TOGGLE_WIDGET") {
+      if (request && request.type === "TOGGLE_WIDGET") {
         toggleWidgetMinimize();
         sendResponse({ ok: true, isMinimized });
-        return true;
+        return false;
       }
     });
   }
@@ -3625,7 +3812,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
       const b = getBoardElement();
       if (b && !isInteractingWithBoard(b) && !isBoardAnimating(b)) {
         const fen = parseBoardToFEN(b);
-        if (fen && fen !== lastAnalyzedFEN) {
+        if (fen && getFenPositionKey(fen) !== getFenPositionKey(lastAnalyzedFEN)) {
           requestBestMoves();
         }
       }

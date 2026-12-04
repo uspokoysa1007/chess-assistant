@@ -156,7 +156,7 @@ function initStockfish() {
       if (line.includes("multipv ") || (currentMultiPV === 1 && line.startsWith("info ") && /\bscore\b/.test(line))) {
         const mpvMatch = line.match(/\bmultipv\s+(\d+)/);
         const idx = mpvMatch ? parseInt(mpvMatch[1], 10) - 1 : 0;
-        if (idx >= 0 && idx < 5) {
+        if (idx >= 0 && idx < currentMultiPV) {
           const depthMatch = line.match(/\bdepth\s+(\d+)/);
           const depth = depthMatch ? parseInt(depthMatch[1], 10) : activeDepth;
           const isBound = /\b(lowerbound|upperbound)\b/.test(line);
@@ -286,7 +286,38 @@ function buildMovesResult(fallbackBest, fallbackPonder = null) {
   const result = [];
   const seen = new Set();
 
-  for (let i = 0; i < activeDepthCandidates.length; i++) {
+  // 1. Сначала берём точные (не bound) кандидаты текущей глубины
+  for (let i = 0; i < activeDepthCandidates.length && result.length < currentMultiPV; i++) {
+    const item = activeDepthCandidates[i];
+    if (item && !item.isBound && item.move && item.move !== "(none)" && !seen.has(item.move)) {
+      seen.add(item.move);
+      result.push({
+        move: item.move,
+        score: item.score ? { ...item.score } : null,
+        ponder: item.ponder || null,
+        _depth: item.depth || activeDepth,
+        _isBound: false
+      });
+    }
+  }
+
+  // 2. Добираем недостающие слоты точными кандидатами с последней завершённой глубины
+  for (let i = 0; i < completedCandidates.length && result.length < currentMultiPV; i++) {
+    const item = completedCandidates[i];
+    if (item && !item.isBound && item.move && item.move !== "(none)" && !seen.has(item.move)) {
+      seen.add(item.move);
+      result.push({
+        move: item.move,
+        score: item.score ? { ...item.score } : null,
+        ponder: item.ponder || null,
+        _depth: item.depth || completedDepth,
+        _isBound: false
+      });
+    }
+  }
+
+  // 3. Только если всё ещё не хватает ходов — используем промежуточные bound-кандидаты как запасной вариант
+  for (let i = 0; i < activeDepthCandidates.length && result.length < currentMultiPV; i++) {
     const item = activeDepthCandidates[i];
     if (item && item.move && item.move !== "(none)" && !seen.has(item.move)) {
       seen.add(item.move);
@@ -294,20 +325,8 @@ function buildMovesResult(fallbackBest, fallbackPonder = null) {
         move: item.move,
         score: item.score ? { ...item.score } : null,
         ponder: item.ponder || null,
-        _depth: item.depth || activeDepth
-      });
-    }
-  }
-
-  for (let i = 0; i < completedCandidates.length && result.length < currentMultiPV; i++) {
-    const item = completedCandidates[i];
-    if (item && item.move && item.move !== "(none)" && !seen.has(item.move)) {
-      seen.add(item.move);
-      result.push({
-        move: item.move,
-        score: item.score ? { ...item.score } : null,
-        ponder: item.ponder || null,
-        _depth: item.depth || completedDepth
+        _depth: item.depth || activeDepth,
+        _isBound: Boolean(item.isBound)
       });
     }
   }
@@ -323,19 +342,20 @@ function buildMovesResult(fallbackBest, fallbackPonder = null) {
         move: fallbackBest,
         score: info?.score ? { ...info.score } : null,
         ponder: fallbackPonder || info?.ponder || null,
-        _depth: info?.depth || activeDepth
+        _depth: info?.depth || activeDepth,
+        _isBound: Boolean(info?.isBound)
       });
       if (result.length > currentMultiPV) {
         result.length = currentMultiPV;
       }
     }
-    if (result[0] && result[0].move === fallbackBest && !result[0].ponder && fallbackPonder) {
+    if (result[0] && result[0].move === fallbackBest && fallbackPonder) {
       result[0].ponder = fallbackPonder;
     }
   }
 
-  // Согласование оценок при смешивании незавершённой новой глубины со старой:
-  // ход более низкого ранга со старой глубины не может иметь cp-оценку выше хода более высокого ранга с новой глубины
+  // Согласование оценок при смешивании незавершённой новой глубины со старой или bound-оценками:
+  // ход более низкого ранга со старой глубины / bound не может иметь cp-оценку выше хода более высокого ранга
   for (let i = 1; i < result.length; i++) {
     const prev = result[i - 1];
     const curr = result[i];
@@ -344,7 +364,7 @@ function buildMovesResult(fallbackBest, fallbackPonder = null) {
       curr.score &&
       prev.score.type === "cp" &&
       curr.score.type === "cp" &&
-      curr._depth < prev._depth &&
+      (curr._depth < prev._depth || curr._isBound) &&
       curr.score.value > prev.score.value
     ) {
       curr.score = { type: "cp", value: prev.score.value };
@@ -578,11 +598,17 @@ const actionApi = extApi.action || extApi.browserAction;
 if (actionApi && actionApi.onClicked) {
   actionApi.onClicked.addListener((tab) => {
     if (tab && tab.id) {
-      extApi.tabs.sendMessage(tab.id, { type: "TOGGLE_WIDGET" }, () => {
-        if (extApi.runtime.lastError) {
+      if (typeof browser !== "undefined" && browser.tabs && browser.tabs.sendMessage) {
+        browser.tabs.sendMessage(tab.id, { type: "TOGGLE_WIDGET" }).catch(() => {
           // Игнорируем ошибку на страницах, где нет content script
-        }
-      });
+        });
+      } else if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.sendMessage) {
+        chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_WIDGET" }, () => {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            // Игнорируем ошибку на страницах, где нет content script
+          }
+        });
+      }
     }
   });
 }

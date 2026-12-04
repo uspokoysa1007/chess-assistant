@@ -10,7 +10,7 @@ const translations = {
     navBrowsers: "Браузеры",
     navInstall: "Установка",
     navDownload: "Скачать",
-    heroBadge: "Stockfish 19 WASM • Версия 2.5 Релиз",
+    heroBadge: "Stockfish 19 WASM • Версия 2.6 Релиз",
     heroTitle1: "Побеждай уверенно.",
     heroTitle2: "Умный шахматный ассистент",
     heroSubtitle: "Визуальные стрелки лучших ходов, расчёт глубоких премувов и точная шкала преимущества в реальном времени на Chess.com и Lichess.org.",
@@ -43,7 +43,7 @@ const translations = {
     feat1Title: "Мульти-стрелки ходов",
     feat1Desc: "Показ лучшего хода (чёрный), второго (серый) и третьего (белый), либо режим 5 стрелок с бейджами оценки позиции.",
     feat2Title: "Умный расчёт премувов",
-    feat2Desc: "Пока соперник думает над своим ходом, движок уже рассчитывает твой ответный ход и моментально показывает зелёную стрелку премува.",
+    feat2Desc: "Пока соперник думает над своим ходом, движок уже рассчитывает твой ответный ход и моментально показывает фиолетовую стрелку премува.",
     feat3Title: "Шкала преимущества (Eval Bar)",
     feat3Desc: "Точный процент шансов на победу в режиме реального времени, пересчёт преимущества в пешечном эквиваленте или количестве ходов до мата.",
     feat4Title: "4 режима скорости",
@@ -85,7 +85,7 @@ const translations = {
     navBrowsers: "Browsers",
     navInstall: "Install",
     navDownload: "Download",
-    heroBadge: "Stockfish 19 WASM • Version 2.5 Release",
+    heroBadge: "Stockfish 19 WASM • Version 2.6 Release",
     heroTitle1: "Dominate every match.",
     heroTitle2: "Smart Chess Assistant",
     heroSubtitle: "Live best-move arrows, smart opponent pre-calculation, and real-time win probability evaluation on Chess.com and Lichess.org.",
@@ -118,7 +118,7 @@ const translations = {
     feat1Title: "Multi-Move Evaluation Arrows",
     feat1Desc: "Display best move (black), 2nd best (grey), and 3rd best (white), or expand up to 5 arrows with live evaluation tags.",
     feat2Title: "Instant Premove Engine",
-    feat2Desc: "While your opponent is thinking, the engine pre-computes the optimal response and draws an instant green premove arrow.",
+    feat2Desc: "While your opponent is thinking, the engine pre-computes the optimal response and draws an instant purple premove arrow.",
     feat3Title: "Dynamic Advantage Bar",
     feat3Desc: "Real-time win chance percentages, centipawn advantage calculations, and countdown to forced mate.",
     feat4Title: "4 Tailored Speed Profiles",
@@ -217,7 +217,7 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (_) {}
 
   const browserLang = (typeof navigator !== "undefined" && navigator.language) ? navigator.language : "ru";
-  if (savedLang === "en" || (!savedLang && !browserLang.startsWith("ru"))) {
+  if (savedLang === "en" || (!savedLang && !browserLang.toLowerCase().startsWith("ru"))) {
     setLanguage("en");
   } else {
     setLanguage("ru");
@@ -255,6 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // 5. Кнопка «Скопировать»
+  const copyTimers = new WeakMap();
   document.querySelectorAll(".copy-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const text = btn.getAttribute("data-copy") || "";
@@ -269,7 +270,12 @@ document.addEventListener("DOMContentLoaded", () => {
         ta.remove();
       }
       btn.classList.add("copied");
-      setTimeout(() => btn.classList.remove("copied"), 1500);
+      const prevTimer = copyTimers.get(btn);
+      if (prevTimer) clearTimeout(prevTimer);
+      copyTimers.set(btn, setTimeout(() => {
+        btn.classList.remove("copied");
+        copyTimers.delete(btn);
+      }, 1500));
     });
   });
 });

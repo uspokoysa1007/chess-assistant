@@ -412,6 +412,7 @@ strong {
     0 0 0 1px rgba(0, 0, 0, 0.6),
     0 30px 80px -20px rgba(0, 0, 0, 0.9);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .preview-bar {
