@@ -1,5 +1,5 @@
 /**
- * Скрипт сборки расширения Chess Assistant (PC версия v2.9)
+ * Скрипт сборки расширения Chess Assistant (PC версия v3.0)
  * Собирает проект в dist/, упаковывает в chess-assistant.xpi и очищает временную папку dist/
  */
 
@@ -17,7 +17,7 @@ const TSCONFIG_PATH = path.resolve(ROOT_DIR, '../tsconfig.json');
 
 const manifestRaw = fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8');
 const manifest = JSON.parse(manifestRaw);
-manifest.version = manifest.version || '2.9';
+manifest.version = manifest.version || '3.0';
 
 console.log(`🚀 [Build PC] Начало сборки Chess Assistant v${manifest.version} (PC)...`);
 console.log('🔷 [Build PC] Компиляция TypeScript (tsc)...');

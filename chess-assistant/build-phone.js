@@ -1,5 +1,5 @@
 /**
- * Скрипт сборки мобильной версии Chess Assistant (v2.9 • Mobile Lightspeed + WASM Turbo)
+ * Скрипт сборки мобильной версии Chess Assistant (v3.0 • Mobile Lightspeed + WASM Turbo)
  * Переключает единую кодовую базу в режим IS_MOBILE_BUILD = true,
  * оптимизирует стили под сенсорный экран, упаковывает в chess-assistant_phone.xpi
  * и синхронизирует файл скачивания в site/downloads/chess-assistant_phone.xpi.
@@ -20,7 +20,7 @@ const SITE_DOWNLOAD_PATH = path.join(ROOT_DIR, 'site', 'downloads', 'chess-assis
 const TSCONFIG_PATH = path.join(ROOT_DIR, 'tsconfig.json');
 
 const srcManifest = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'manifest.json'), 'utf8'));
-const buildVersion = srcManifest.version || '2.9';
+const buildVersion = srcManifest.version || '3.0';
 
 console.log(`⚡ [Phone Build] Сборка мобильной версии Chess Assistant v${buildVersion}...`);
 console.log('🔷 [Phone Build] Компиляция TypeScript (tsc)...');

@@ -35,6 +35,7 @@ interface AnalysisResponse {
   cancelled: boolean;
   timedOut?: boolean;
   fromBook?: boolean;
+  fromTablebase?: boolean;
   moves: MoveCandidate[];
   ponderMove: string | null;
   bestMove: string | null;

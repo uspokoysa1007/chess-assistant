@@ -611,7 +611,131 @@ function finishCurrentSearch(result: AnalysisResponse): void {
   }
 }
 
+interface LichessTablebaseMove {
+  uci: string;
+  san?: string;
+  zeroing?: boolean;
+  checkmate?: boolean;
+  stalemate?: boolean;
+  insufficient_material?: boolean;
+  dtz?: number | null;
+  dtm?: number | null;
+  category?: string;
+}
+
+interface LichessTablebaseResponse {
+  checkmate?: boolean;
+  stalemate?: boolean;
+  category?: string;
+  moves?: LichessTablebaseMove[];
+}
+
+const TABLEBASE_API_URL = "https://tablebase.lichess.ovh/standard";
+const TABLEBASE_TIMEOUT_MS = 100;
+const TABLEBASE_CACHE_LIMIT = 256;
+const tablebaseCache = new Map<string, MoveCandidate[]>();
+let tablebaseSeq = 0;
+
+function countFenPieces(fen: string): number {
+  if (typeof fen !== "string") return 32;
+  const boardPart = fen.trim().split(/\s+/)[0] || "";
+  let count = 0;
+  for (let i = 0; i < boardPart.length; i++) {
+    const ch = boardPart[i];
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function canProbeTablebase(fen: string): boolean {
+  if (typeof fen !== "string" || !fen.trim()) return false;
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 3) return false;
+  if (parts[2] && parts[2] !== "-") return false;
+  const pieces = countFenPieces(fen);
+  return pieces >= 2 && pieces <= 7;
+}
+
+function getTablebaseCacheKey(fen: string): string {
+  return fen.trim().split(/\s+/).slice(0, 4).join(" ");
+}
+
+function tablebaseMoveToScore(move: LichessTablebaseMove): EvaluationScore {
+  if (move.checkmate) {
+    return { type: "mate", value: 1 };
+  }
+  if (typeof move.dtm === "number" && move.dtm !== 0) {
+    // dtm в ответе Lichess указан с позиции соперника после нашего хода:
+    // отрицательный dtm = мы ставим мат в ceil((|dtm| + 1) / 2) ходов
+    if (move.dtm < 0) {
+      return { type: "mate", value: Math.max(1, Math.ceil((Math.abs(move.dtm) + 1) / 2)) };
+    }
+    return { type: "mate", value: -Math.max(1, Math.ceil(move.dtm / 2)) };
+  }
+  const dtzAbs = Math.min(100, Math.abs(typeof move.dtz === "number" ? move.dtz : 0));
+  switch (move.category) {
+    case "loss":
+      return { type: "cp", value: Math.max(1200, 2500 - dtzAbs * 10) };
+    case "blessed-loss":
+    case "maybe-loss":
+      return { type: "cp", value: 40 };
+    case "draw":
+      return { type: "cp", value: 0 };
+    case "cursed-win":
+    case "maybe-win":
+      return { type: "cp", value: -40 };
+    case "win":
+      return { type: "cp", value: -Math.max(1200, 2500 - dtzAbs * 10) };
+    default:
+      return { type: "cp", value: 0 };
+  }
+}
+
+async function lookupTablebase(fen: string, maxMoves: number): Promise<MoveCandidate[] | null> {
+  if (typeof fetch !== "function") return null;
+  const cacheKey = getTablebaseCacheKey(fen);
+  const cached = tablebaseCache.get(cacheKey);
+  if (cached) {
+    return cached.slice(0, Math.max(1, maxMoves));
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), TABLEBASE_TIMEOUT_MS) : null;
+
+  try {
+    const url = `${TABLEBASE_API_URL}?fen=${encodeURIComponent(fen.trim())}`;
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!res.ok) return null;
+    const data = (await res.json()) as LichessTablebaseResponse;
+    if (!data || !Array.isArray(data.moves) || data.moves.length === 0) {
+      return null;
+    }
+    const candidates: MoveCandidate[] = data.moves
+      .filter((m) => m && typeof m.uci === "string" && m.uci.length >= 4)
+      .map((m) => ({
+        move: m.uci,
+        score: tablebaseMoveToScore(m),
+        ponder: null
+      }));
+    if (candidates.length === 0) return null;
+
+    if (tablebaseCache.size >= TABLEBASE_CACHE_LIMIT) {
+      const oldestKey = tablebaseCache.keys().next().value;
+      if (oldestKey !== undefined) tablebaseCache.delete(oldestKey);
+    }
+    tablebaseCache.set(cacheKey, candidates);
+    return candidates.slice(0, Math.max(1, maxMoves));
+  } catch (_) {
+    return null;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+}
+
 function stopActiveSearch(): void {
+  tablebaseSeq++;
   if (nextSearch) {
     nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
     nextSearch = null;
@@ -627,7 +751,9 @@ function stopActiveSearch(): void {
 }
 
 function calculateMove(fen: string, options: SearchOptions = {}): Promise<AnalysisResponse> {
-  return new Promise((resolve) => {
+  return new Promise(async (resolve) => {
+    const reqSeq = ++tablebaseSeq;
+
     if (typeof fen !== "string" || !fen.trim()) {
       resolve({ ...EMPTY_SEARCH_RESULT });
       return;
@@ -658,6 +784,27 @@ function calculateMove(fen: string, options: SearchOptions = {}): Promise<Analys
         bestScore: null
       });
       return;
+    }
+
+    if (!options.skipBook && canProbeTablebase(fen)) {
+      const tbMoves = await lookupTablebase(fen, requestedPV);
+      if (reqSeq !== tablebaseSeq) {
+        resolve({ ...CANCELLED_SEARCH_RESULT });
+        return;
+      }
+      if (tbMoves && tbMoves.length > 0) {
+        stopActiveSearch();
+        console.log(`📚 [Syzygy Tablebase PV=${requestedPV}] Ходы:`, tbMoves.map((m) => m.move).join(", "));
+        resolve({
+          cancelled: false,
+          fromTablebase: true,
+          moves: tbMoves,
+          ponderMove: null,
+          bestMove: tbMoves[0].move,
+          bestScore: tbMoves[0].score
+        });
+        return;
+      }
     }
 
     initStockfish();
