@@ -443,6 +443,7 @@ function startSearch(fen, options, resolve) {
 
   const movetime = options.movetime || null;
   const depth = options.depth || null;
+  const noTimeout = Boolean(options.noTimeout);
   const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
   desiredMultiPV = requestedPV;
 
@@ -450,10 +451,6 @@ function startSearch(fen, options, resolve) {
     currentMultiPV = requestedPV;
     stockfish.postMessage(`setoption name MultiPV value ${currentMultiPV}`);
   }
-
-  const waitLimit = movetime
-    ? Math.max(4500, movetime + 4000)
-    : (depth ? Math.max(12000, depth * 800) : 15000);
 
   const searchState = {
     fen,
@@ -465,16 +462,22 @@ function startSearch(fen, options, resolve) {
     cancelled: false
   };
 
-  searchState.timer = setTimeout(() => {
-    if (currentSearch === searchState && !searchState.stopSent) {
-      console.warn("⚠️ [Stockfish] Лимит ожидания, отправляем stop:", fen);
-      searchState.stopSent = true;
-      if (stockfish) {
-        stockfish.postMessage("stop");
+  if (!noTimeout) {
+    const waitLimit = movetime
+      ? Math.max(4500, movetime + 4000)
+      : (depth ? Math.max(12000, depth * 800) : 15000);
+
+    searchState.timer = setTimeout(() => {
+      if (currentSearch === searchState && !searchState.stopSent) {
+        console.warn("⚠️ [Stockfish] Лимит ожидания, отправляем stop:", fen);
+        searchState.stopSent = true;
+        if (stockfish) {
+          stockfish.postMessage("stop");
+        }
+        scheduleEmergencyReset(searchState);
       }
-      scheduleEmergencyReset(searchState);
-    }
-  }, waitLimit);
+    }, waitLimit);
+  }
 
   currentSearch = searchState;
 
@@ -500,7 +503,9 @@ function startSearch(fen, options, resolve) {
 
 function finishCurrentSearch(result) {
   if (currentSearch) {
-    clearTimeout(currentSearch.timer);
+    if (currentSearch.timer) {
+      clearTimeout(currentSearch.timer);
+    }
     if (currentSearch.emergencyTimer) {
       clearTimeout(currentSearch.emergencyTimer);
     }
@@ -531,32 +536,39 @@ function calculateMove(fen, options = {}) {
     }
 
     const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
-    if (self.OpeningBook && self.OpeningBook.isLoaded()) {
-      const bookMoves = self.OpeningBook.lookup(fen, requestedPV);
-      if (bookMoves.length > 0) {
-        if (currentSearch) {
-          currentSearch.cancelled = true;
-          if (!currentSearch.stopSent && stockfish) {
-            currentSearch.stopSent = true;
-            stockfish.postMessage("stop");
-          }
-          scheduleEmergencyReset(currentSearch);
+    let bookMoves = [];
+    let bookSource = "";
+    if (options.preferCaroKann && self.OpeningBook && typeof self.OpeningBook.lookupCaroKann === "function") {
+      bookMoves = self.OpeningBook.lookupCaroKann(fen, requestedPV);
+      if (bookMoves.length > 0) bookSource = "CaroKann";
+    }
+    if (bookMoves.length === 0 && self.OpeningBook && self.OpeningBook.isLoaded()) {
+      bookMoves = self.OpeningBook.lookup(fen, requestedPV);
+      if (bookMoves.length > 0) bookSource = "OpeningBook";
+    }
+    if (bookMoves.length > 0) {
+      if (currentSearch) {
+        currentSearch.cancelled = true;
+        if (!currentSearch.stopSent && stockfish) {
+          currentSearch.stopSent = true;
+          stockfish.postMessage("stop");
         }
-        if (nextSearch) {
-          nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
-          nextSearch = null;
-        }
-        console.log(`📖 [OpeningBook PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
-        resolve({
-          cancelled: false,
-          fromBook: true,
-          moves: bookMoves,
-          ponderMove: null,
-          bestMove: bookMoves[0].move,
-          bestScore: null
-        });
-        return;
+        scheduleEmergencyReset(currentSearch);
       }
+      if (nextSearch) {
+        nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+        nextSearch = null;
+      }
+      console.log(`📖 [${bookSource} PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
+      resolve({
+        cancelled: false,
+        fromBook: true,
+        moves: bookMoves,
+        ponderMove: null,
+        bestMove: bookMoves[0].move,
+        bestScore: null
+      });
+      return;
     }
 
     initStockfish();
@@ -606,7 +618,9 @@ extApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
       uciMoves: Array.isArray(request.uciMoves) ? request.uciMoves : null,
       depth: request.depth,
       movetime: request.movetime,
-      multiPV: request.multiPV
+      noTimeout: Boolean(request.noTimeout),
+      multiPV: request.multiPV,
+      preferCaroKann: Boolean(request.preferCaroKann)
     }).then((res) => {
       try {
         sendResponse(res);

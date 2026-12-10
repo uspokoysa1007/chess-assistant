@@ -408,12 +408,94 @@
     }));
   }
 
+  const CARO_KANN_REPERTOIRE = {
+    // 1. e4 -> 1... c6
+    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq": [{ move: "c7c6", weight: 100 }],
+
+    // 1. e4 c6 2. d4 / Nc3 / Nf3 / c4 / d3 -> 2... d5
+    "rnbqkbnr/pp1ppppp/2p5/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq": [{ move: "d7d5", weight: 100 }],
+    "rnbqkbnr/pp1ppppp/2p5/8/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq": [{ move: "d7d5", weight: 100 }],
+    "rnbqkbnr/pp1ppppp/2p5/8/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq": [{ move: "d7d5", weight: 100 }],
+    "rnbqkbnr/pp1ppppp/2p5/8/2P1P3/8/PP1P1PPP/RNBQKBNR b KQkq": [{ move: "d7d5", weight: 100 }],
+    "rnbqkbnr/pp1ppppp/2p5/8/4P3/3P4/PPP2PPP/RNBQKBNR b KQkq": [{ move: "d7d5", weight: 100 }],
+
+    // Классический вариант: 3. Nc3 / Nd2 -> 3... dxe4 4. Nxe4 Bf5 5. Ng3 Bg6 6. h4 h6 7. Nf3 Nd7
+    "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq": [{ move: "d5e4", weight: 100 }],
+    "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPPN1PPP/R1BQKBNR b KQkq": [{ move: "d5e4", weight: 100 }],
+    "rnbqkbnr/pp2pppp/2p5/8/3PN3/8/PPP2PPP/R1BQKBNR b KQkq": [
+      { move: "c8f5", weight: 100 },
+      { move: "g8f6", weight: 50 },
+      { move: "b8d7", weight: 40 }
+    ],
+    "rn1qkbnr/pp2pppp/2p5/5b2/3P4/6N1/PPP2PPP/R1BQKBNR b KQkq": [{ move: "f5g6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p3b1/8/3P3P/6N1/PPP2PP1/R1BQKBNR b KQkq": [{ move: "h7h6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p3b1/8/3P4/5NN1/PPP2PPP/R1BQKB1R b KQkq": [{ move: "b8d7", weight: 100 }],
+    "rn1qkbnr/pp2ppp1/2p3bp/8/3P3P/5NN1/PPP2PP1/R1BQKB1R b KQkq": [{ move: "b8d7", weight: 100 }],
+
+    // Закрытый вариант: 3. e5 -> 3... Bf5 / c5, далее ...e6 (на 4. h4 -> 4... h5)
+    "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq": [
+      { move: "c8f5", weight: 100 },
+      { move: "c6c5", weight: 45 }
+    ],
+    "rn1qkbnr/pp2pppp/2p5/3pPb2/3P4/5N2/PPP2PPP/RNBQKB1R b KQkq": [{ move: "e7e6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p5/3pPb2/3P4/2N5/PPP2PPP/R1BQKBNR b KQkq": [{ move: "e7e6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p5/3pPb2/2PP4/8/PP3PPP/RNBQKBNR b KQkq": [{ move: "e7e6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p5/3pPb2/3P4/4B3/PPP2PPP/RN1QKBNR b KQkq": [{ move: "e7e6", weight: 100 }],
+    "rn1qkbnr/pp2pppp/2p5/3pPb2/3P3P/8/PPP2PP1/RNBQKBNR b KQkq": [{ move: "h7h5", weight: 100 }],
+
+    // Разменный вариант и атака Панова: 3. exd5 -> 3... cxd5
+    "rnbqkbnr/pp2pppp/2p5/3P4/3P4/8/PPP2PPP/RNBQKBNR b KQkq": [{ move: "c6d5", weight: 100 }],
+    "rnbqkbnr/pp2pppp/8/3p4/3P4/3B4/PPP2PPP/RNBQK1NR b KQkq": [{ move: "b8c6", weight: 100 }],
+    "rnbqkbnr/pp2pppp/8/3p4/3P4/2P5/PP3PPP/RNBQKBNR b KQkq": [{ move: "b8c6", weight: 100 }],
+    "rnbqkbnr/pp2pppp/8/3p4/3P4/5N2/PPP2PPP/RNBQKB1R b KQkq": [{ move: "b8c6", weight: 100 }],
+    "rnbqkbnr/pp2pppp/8/3p4/2PP4/8/PP3PPP/RNBQKBNR b KQkq": [{ move: "g8f6", weight: 100 }],
+
+    // Вариант Фантазия: 3. f3 -> 3... e6 / dxe4
+    "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/5P2/PPP3PP/RNBQKBNR b KQkq": [
+      { move: "e7e6", weight: 100 },
+      { move: "d5e4", weight: 60 }
+    ],
+
+    // Вариант двух коней: 2. Nc3 d5 3. Nf3 -> 3... Bg4 / dxe4
+    "rnbqkbnr/pp2pppp/2p5/3p4/4P3/2N2N2/PPPP1PPP/R1BQKB1R b KQkq": [
+      { move: "c8g4", weight: 100 },
+      { move: "d5e4", weight: 50 }
+    ]
+  };
+
+  function normalizeCaroKannKey(fen) {
+    if (typeof fen !== "string") return "";
+    const parts = fen.trim().split(/\s+/);
+    if (parts.length < 3) return "";
+    return `${parts[0]} ${parts[1]} ${parts[2]}`;
+  }
+
+  /**
+   * Ищет ход за чёрных во встроенном репертуаре Каро-Канна.
+   * @param {string} fen
+   * @param {number} maxMoves
+   * @returns {Array}
+   */
+  function lookupCaroKann(fen, maxMoves = 5) {
+    const key = normalizeCaroKannKey(fen);
+    if (!key) return [];
+    const entries = CARO_KANN_REPERTOIRE[key];
+    if (!entries || entries.length === 0) return [];
+    return entries.slice(0, Math.max(1, maxMoves)).map(({ move, weight }) => ({
+      move,
+      weight,
+      score: null,
+      ponder: null
+    }));
+  }
+
   const api = {
     init,
     setBuffer,
     isLoaded,
     computeHash,
-    lookup
+    lookup,
+    lookupCaroKann
   };
 
   root.OpeningBook = api;

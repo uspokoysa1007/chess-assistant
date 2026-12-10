@@ -98,7 +98,7 @@ const TRANSLATIONS = {
     bulletName: "Пуля (150 мс)",
     blitzName: "Блиц (500 мс / 11x)",
     rapidName: "Рапид (14x)",
-    ultraName: "Ультра (7с / 26x)",
+    ultraName: "Ультра (27x)",
     bulletNamePhone: "Пуля (50 мс / 8x)",
     blitzNamePhone: "Блиц (100 мс / 9x)",
     rapidNamePhone: "Рапид (150 мс / 11x)",
@@ -121,7 +121,7 @@ const TRANSLATIONS = {
     hintsEnabledMsg: "Подсказки включены.",
     switchedTo: "Переключено на",
     searchingTurn: "ищет ход",
-    ultraThinking: "Ультра: расчёт до 26 ходов",
+    ultraThinking: "Ультра: расчёт до 27 ходов",
     whiteGen: "белых",
     blackGen: "чёрных",
     label1st: "1-й",
@@ -178,7 +178,7 @@ const TRANSLATIONS = {
     bulletName: "Bullet (150 ms)",
     blitzName: "Blitz (500 ms / 11x)",
     rapidName: "Rapid (14x)",
-    ultraName: "Ultra (7s / 26x)",
+    ultraName: "Ultra (27x)",
     bulletNamePhone: "Bullet (50 ms / 8x)",
     blitzNamePhone: "Blitz (100 ms / 9x)",
     rapidNamePhone: "Rapid (150 ms / 11x)",
@@ -201,7 +201,7 @@ const TRANSLATIONS = {
     hintsEnabledMsg: "Hints enabled.",
     switchedTo: "Switched to",
     searchingTurn: "calculating move for",
-    ultraThinking: "Ultra: deep search up to 26 moves",
+    ultraThinking: "Ultra: deep search up to 27 moves",
     whiteGen: "White",
     blackGen: "Black",
     label1st: "1st",
@@ -252,7 +252,7 @@ const SPEED_MODES = IS_MOBILE_BUILD
       bullet: { nameKey: "bulletShort", name: "Пуля", movetime: 150, depth: null, debounce: 50, label: "Пуля (150 мс)" },
       blitz:  { nameKey: "blitzShort", name: "Блиц", movetime: 500, depth: 11, debounce: 150, label: "Блиц (500 мс / 11x)" },
       rapid:  { nameKey: "rapidShort", name: "Рапид", movetime: null, depth: 14, debounce: 300, label: "Рапид (14x)" },
-      ultra:  { nameKey: "ultraShort", name: "Ультра", movetime: 7000, depth: 26, debounce: 300, label: "Ультра (7с / 26x)" }
+      ultra:  { nameKey: "ultraShort", name: "Ультра", movetime: null, depth: 27, noTimeout: true, debounce: 300, label: "Ультра (27x)" }
     };
 
 function formatSpeedDuration(ms) {
@@ -1744,7 +1744,9 @@ function requestMovesFromBackground(fen, cfg = {}) {
       uciMoves: useHistory ? reversibleHistory.moves.slice() : null,
       depth: cfg.depth || null,
       movetime: cfg.movetime || null,
-      multiPV: cfg.multiPV || defaultPV
+      noTimeout: Boolean(cfg.noTimeout),
+      multiPV: cfg.multiPV || defaultPV,
+      preferCaroKann: Boolean(cfg.preferCaroKann)
     };
 
     const finish = (res, hadError = false) => {
@@ -1770,16 +1772,18 @@ function requestMovesFromBackground(fen, cfg = {}) {
       .then((res) => finish(res, false))
       .catch(() => finish(null, true));
 
-    const bgLimit = cfg.movetime
-      ? Math.max(4500, cfg.movetime + 4000)
-      : (cfg.depth ? Math.max(12000, cfg.depth * 800) : 15000);
-    const timeoutWait = bgLimit + 800 + 2500;
-    timeoutId = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        resolve({ cancelled: true, timedOut: true, moves: [], ponderMove: null, bestMove: null, bestScore: null });
-      }
-    }, timeoutWait);
+    if (!cfg.noTimeout) {
+      const bgLimit = cfg.movetime
+        ? Math.max(4500, cfg.movetime + 4000)
+        : (cfg.depth ? Math.max(12000, cfg.depth * 800) : 15000);
+      const timeoutWait = bgLimit + 800 + 2500;
+      timeoutId = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          resolve({ cancelled: true, timedOut: true, moves: [], ponderMove: null, bestMove: null, bestScore: null });
+        }
+      }, timeoutWait);
+    }
   });
 }
 
@@ -2771,7 +2775,7 @@ async function requestBestMoves(preparsedFen = null) {
     }
   } else if (output) {
     if (speedMode === "ultra") {
-      output.innerText = `${t("ultraThinking")} (${turnName}, ~7${t("unitSec")})...`;
+      output.innerText = `${t("ultraThinking")} (${turnName})...`;
     } else {
       output.innerText = `${t(cfg.nameKey)} — ${t("searchingTurn")} (${turnName})...`;
     }
@@ -2785,7 +2789,8 @@ async function requestBestMoves(preparsedFen = null) {
   const res = await requestMovesFromBackground(fen, {
     ...cfg,
     multiPV: targetMultiPV,
-    useGameHistory: true
+    useGameHistory: true,
+    preferCaroKann: Boolean(amateurModeEnabled && !isOpponentTurn)
   });
 
   if (reqId !== currentRequestId || !isAutoHintEnabled) return;
