@@ -375,6 +375,9 @@ function buildMovesResult(fallbackBest, fallbackPonder = null) {
 }
 
 initStockfish();
+if (self.OpeningBook) {
+  self.OpeningBook.init();
+}
 
 function scheduleEmergencyReset(searchState) {
   if (!searchState || searchState.emergencyTimer) return;
@@ -423,6 +426,11 @@ function startSearch(fen, options, resolve) {
     }
     nextSearch = { fen, options, resolve };
     initStockfish();
+    if (!stockfish && nextSearch) {
+      const pending = nextSearch;
+      nextSearch = null;
+      pending.resolve({ ...ERROR_SEARCH_RESULT });
+    }
     return;
   }
 
@@ -520,6 +528,35 @@ function calculateMove(fen, options = {}) {
     if (typeof fen !== "string" || !fen.trim()) {
       resolve({ ...EMPTY_SEARCH_RESULT });
       return;
+    }
+
+    const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
+    if (self.OpeningBook && self.OpeningBook.isLoaded()) {
+      const bookMoves = self.OpeningBook.lookup(fen, requestedPV);
+      if (bookMoves.length > 0) {
+        if (currentSearch) {
+          currentSearch.cancelled = true;
+          if (!currentSearch.stopSent && stockfish) {
+            currentSearch.stopSent = true;
+            stockfish.postMessage("stop");
+          }
+          scheduleEmergencyReset(currentSearch);
+        }
+        if (nextSearch) {
+          nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+          nextSearch = null;
+        }
+        console.log(`📖 [OpeningBook PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
+        resolve({
+          cancelled: false,
+          fromBook: true,
+          moves: bookMoves,
+          ponderMove: null,
+          bestMove: bookMoves[0].move,
+          bestScore: null
+        });
+        return;
+      }
     }
 
     initStockfish();

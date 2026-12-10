@@ -63,8 +63,14 @@ const manifest = {
     extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
   },
   background: {
-    scripts: ['background/background.js']
+    scripts: ['background/opening-book.js', 'background/background.js']
   },
+  web_accessible_resources: [
+    {
+      resources: ['background/book.bin'],
+      matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*']
+    }
+  ],
   content_scripts: [
     {
       matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*'],
@@ -247,6 +253,11 @@ const obfOptions = {
   renameGlobals: false
 };
 
+console.log('⚙️ [Phone Build] Обфускация opening-book.js...');
+const bookJsRaw = fs.readFileSync(path.join(SRC_DIR, 'background', 'opening-book.js'), 'utf8');
+const obfBookJs = Obfuscator.obfuscate(bookJsRaw, obfOptions).getObfuscatedCode();
+fs.writeFileSync(path.join(PHONE_DIR, 'background', 'opening-book.js'), obfBookJs, 'utf8');
+
 console.log('⚙️ [Phone Build] Обфускация background.js...');
 const obfBg = Obfuscator.obfuscate(bgCode, obfOptions).getObfuscatedCode();
 fs.writeFileSync(path.join(PHONE_DIR, 'background', 'background.js'), obfBg, 'utf8');
@@ -255,10 +266,17 @@ console.log('⚙️ [Phone Build] Обфускация content.js...');
 const obfContent = Obfuscator.obfuscate(contentCode, obfOptions).getObfuscatedCode();
 fs.writeFileSync(path.join(PHONE_DIR, 'content', 'content.js'), obfContent, 'utf8');
 
-// 7. Копирование файлов Stockfish 19 WASM Lite (1.8 MB)
+// 7. Копирование файлов Stockfish 19 WASM Lite (1.8 MB) и облегчённой дебютной базы
 console.log('📦 [Phone Build] Копирование Stockfish 19 WASM Lite...');
 fs.copyFileSync(path.join(SRC_DIR, 'background', 'stockfish-19.js'), path.join(PHONE_DIR, 'background', 'stockfish-19.js'));
 fs.copyFileSync(path.join(SRC_DIR, 'background', 'stockfish-19.wasm'), path.join(PHONE_DIR, 'background', 'stockfish-19.wasm'));
+
+const mobileBookSrc = path.join(ROOT_DIR, 'scripts', 'books', 'book-mobile.bin');
+if (!fs.existsSync(mobileBookSrc)) {
+  throw new Error(`Не найдена мобильная дебютная база: ${mobileBookSrc}`);
+}
+console.log('📖 [Phone Build] Копирование background/book.bin (mobile)...');
+fs.copyFileSync(mobileBookSrc, path.join(PHONE_DIR, 'background', 'book.bin'));
 
 // 8. Упаковка в chess-assistant_phone.xpi и синхронизация с сайтом
 console.log('📦 [Phone Build] Упаковка в chess-assistant_phone.xpi...');

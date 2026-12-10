@@ -70,7 +70,15 @@ manifest.content_scripts = [
     run_at: 'document_idle'
   }
 ];
-delete manifest.web_accessible_resources;
+manifest.background = {
+  scripts: ['background/opening-book.js', 'background/background.js']
+};
+manifest.web_accessible_resources = [
+  {
+    resources: ['background/book.bin'],
+    matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*']
+  }
+];
 
 fs.writeFileSync(path.join(DIST_DIR, 'manifest.json'), escapeAndMinifyJson(manifest), 'utf8');
 console.log('✅ manifest.json сохранен в dist/');
@@ -124,6 +132,13 @@ const obfOptions = {
   renameGlobals: false
 };
 
+// Обфускация opening-book.js
+console.log('⚙️ [Build PC] Обфускация opening-book.js...');
+const bookJsRaw = fs.readFileSync(path.join(ROOT_DIR, 'background', 'opening-book.js'), 'utf8');
+const bookJsCode = Obfuscator.obfuscate(bookJsRaw, obfOptions).getObfuscatedCode();
+fs.writeFileSync(path.join(DIST_DIR, 'background', 'opening-book.js'), bookJsCode, 'utf8');
+console.log(`✅ dist/background/opening-book.js готов (${bookJsCode.length} байт)`);
+
 // Обфускация background.js
 console.log('⚙️ [Build PC] Обфускация background.js...');
 const bgRaw = fs.readFileSync(path.join(ROOT_DIR, 'background', 'background.js'), 'utf8');
@@ -138,7 +153,7 @@ const contentCode = Obfuscator.obfuscate(contentRaw, obfOptions).getObfuscatedCo
 fs.writeFileSync(path.join(DIST_DIR, 'content', 'content.js'), contentCode, 'utf8');
 console.log(`✅ dist/content/content.js готов (${contentCode.length} байт)`);
 
-// 5. Копирование файлов Stockfish 19 Full NNUE
+// 5. Копирование файлов Stockfish 19 Full NNUE и дебютной базы
 const stockfishFiles = ['stockfish-19-full.js', 'stockfish-19-full.wasm'];
 for (const file of stockfishFiles) {
   const src = path.join(ROOT_DIR, 'background', file);
@@ -149,6 +164,13 @@ for (const file of stockfishFiles) {
   console.log(`📦 [Build PC] Копирование background/${file}...`);
   fs.copyFileSync(src, dst);
 }
+
+const desktopBookSrc = path.resolve(ROOT_DIR, '../scripts/books/book-desktop.bin');
+if (!fs.existsSync(desktopBookSrc)) {
+  throw new Error(`Не найдена десктопная дебютная база: ${desktopBookSrc}`);
+}
+console.log('📖 [Build PC] Копирование background/book.bin (desktop)...');
+fs.copyFileSync(desktopBookSrc, path.join(DIST_DIR, 'background', 'book.bin'));
 
 // 6. Упаковка dist/ в chess-assistant.xpi
 console.log('📦 [Build PC] Упаковка в chess-assistant.xpi...');

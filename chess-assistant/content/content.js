@@ -2356,6 +2356,11 @@ let expandedOnPointerUp = false;
 let interactionEndTimer = null;
 let dragResetTimer = null;
 
+function clampWidgetCoord(value, maxVal) {
+  const minVal = maxVal < 4 ? 0 : 4;
+  return Math.max(minVal, Math.min(maxVal, value));
+}
+
 function clampWidgetPosition() {
   const widget = document.getElementById("chess-assistant-widget");
   if (!widget || !widget.offsetWidth || !widget.offsetHeight) return;
@@ -2370,8 +2375,8 @@ function clampWidgetPosition() {
   if (isNaN(currentBottom)) {
     currentBottom = window.innerHeight - rect.bottom;
   }
-  const clampedRight = Math.max(4, Math.min(maxRight, currentRight));
-  const clampedBottom = Math.max(4, Math.min(maxBottom, currentBottom));
+  const clampedRight = clampWidgetCoord(currentRight, maxRight);
+  const clampedBottom = clampWidgetCoord(currentBottom, maxBottom);
   widget.style.setProperty("right", `${clampedRight}px`, "important");
   widget.style.setProperty("bottom", `${clampedBottom}px`, "important");
   widget.style.setProperty("left", "auto", "important");
@@ -2383,6 +2388,10 @@ function clampWidgetPosition() {
 function onDragStart(clientX, clientY, target) {
   const widget = document.getElementById("chess-assistant-widget");
   if (!widget) return false;
+
+  if (target && target.closest && target.closest("#btn-settings-widget")) {
+    return false;
+  }
 
   if (isMinimized) {
     clearTimeout(dragResetTimer);
@@ -2439,8 +2448,8 @@ function onDragMove(clientX, clientY) {
     widget.style.transition = "none";
     const maxRight = Math.max(0, window.innerWidth - widget.offsetWidth - 4);
     const maxBottom = Math.max(0, window.innerHeight - widget.offsetHeight - 4);
-    const newRight = Math.max(4, Math.min(maxRight, startRight - dx));
-    const newBottom = Math.max(4, Math.min(maxBottom, startBottom - dy));
+    const newRight = clampWidgetCoord(startRight - dx, maxRight);
+    const newBottom = clampWidgetCoord(startBottom - dy, maxBottom);
     widget.style.setProperty("right", `${newRight}px`, "important");
     widget.style.setProperty("bottom", `${newBottom}px`, "important");
     widget.style.setProperty("left", "auto", "important");
@@ -2511,7 +2520,7 @@ function scheduleFollowUpCheck() {
   }, 350);
 }
 
-async function requestBestMoves() {
+async function requestBestMoves(preparsedFen = null) {
   const board = getBoardElement();
   const output = document.getElementById("chess-assistant-output");
 
@@ -2533,7 +2542,7 @@ async function requestBestMoves() {
     return;
   }
 
-  const fen = parseBoardToFEN(board);
+  const fen = (typeof preparsedFen === "string" && preparsedFen) ? preparsedFen : parseBoardToFEN(board);
   if (!fen) return;
   const fenKey = getFenPositionKey(fen);
   if (fenKey && fenKey === getFenPositionKey(lastAnalyzedFEN)) return;
@@ -2782,7 +2791,8 @@ async function requestBestMoves() {
   if (reqId !== currentRequestId || !isAutoHintEnabled) return;
 
   // Легит-режим: естественная пауза с вычитанием времени, уже потраченного движком на расчёт
-  if (amateurModeEnabled && !isOpponentTurn && res && !res.cancelled && res.moves && res.moves.length > 0) {
+  // Дебютные ходы из книги показываем мгновенно (как премувы), без задержки легит-режима
+  if (amateurModeEnabled && !isOpponentTurn && res && !res.cancelled && !res.fromBook && res.moves && res.moves.length > 0) {
     const nowTs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     const elapsedMs = Math.max(0, nowTs - searchStartedAt);
     const jitter = (Math.random() * 0.24 - 0.12) * baseLegitDelay;
@@ -2902,7 +2912,9 @@ function onAnalysisReceived(res, fen, isOpponentTurn, reqId) {
   const bestScore = moves[0]?.score || res.bestScore || null;
 
   let displayMoves = moves;
-  if (amateurModeEnabled && moves.length > 0 && !isOpponentTurn) {
+  if (res.fromBook) {
+    displayMoves = moves.slice(0, arrowModeToMultiPV(getEffectiveArrowMode()));
+  } else if (amateurModeEnabled && moves.length > 0 && !isOpponentTurn) {
     const legitCount = arrowModeToMultiPV(legitArrowMode);
     displayMoves = amateurPickMoves(moves, legitCount);
     if (displayMoves[0] && displayMoves[0].move !== moves[0].move) {
@@ -3418,6 +3430,16 @@ function createWidget() {
 
   settingsBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (isMinimized) {
+      isMinimized = false;
+      widget.classList.remove("minimized");
+      if (minBtn) minBtn.innerText = "_";
+      settingsPanel.style.display = "block";
+      requestAnimationFrame(() => {
+        clampWidgetPosition();
+      });
+      return;
+    }
     const isHidden = settingsPanel.style.display === "none";
     settingsPanel.style.display = isHidden ? "block" : "none";
     if (isHidden) {
@@ -3645,13 +3667,17 @@ function createWidget() {
       return;
     }
 
-    if (!isBoardAnimating(board) && !parseBoardToFEN(board)) {
-      if (out) out.innerText = t("boardNotFoundWarn");
-      return;
+    let initialFen = null;
+    if (!isBoardAnimating(board)) {
+      initialFen = parseBoardToFEN(board);
+      if (!initialFen) {
+        if (out) out.innerText = t("boardNotFoundWarn");
+        return;
+      }
     }
 
     if (out) out.innerText = t("refreshingMsg");
-    requestBestMoves();
+    requestBestMoves(initialFen);
   }
 
   function toggleHints() {
