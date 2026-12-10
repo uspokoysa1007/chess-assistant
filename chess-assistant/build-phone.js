@@ -97,7 +97,7 @@ const mobileCssOverrides = `
   will-change: transform !important;
 }
 #chess-assistant-widget {
-  background: #151020 !important;
+  background: #0a0a0a !important;
   bottom: max(10px, env(safe-area-inset-bottom, 10px));
   right: max(10px, env(safe-area-inset-right, 10px));
   width: min(320px, calc(100vw - 20px)) !important;
@@ -107,7 +107,7 @@ const mobileCssOverrides = `
   border-radius: 14px !important;
   touch-action: pan-y !important;
   z-index: 10000000 !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85) !important;
 }
 #chess-assistant-widget .widget-body {
   touch-action: pan-y !important;
@@ -117,20 +117,20 @@ const mobileCssOverrides = `
   width: auto !important;
   max-width: calc(100vw - 20px) !important;
   padding: 6px 14px !important;
-  border-radius: 20px !important;
+  border-radius: 999px !important;
   cursor: pointer !important;
   touch-action: none !important;
-  box-shadow: 0 4px 16px rgba(168, 85, 247, 0.4), 0 2px 8px rgba(0, 0, 0, 0.8) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 4px 16px rgba(0, 0, 0, 0.85) !important;
 }
 .widget-drag-handle {
   width: 44px !important;
   height: 5px !important;
-  background: rgba(196, 181, 253, 0.45) !important;
+  background: rgba(255, 255, 255, 0.28) !important;
   border-radius: 3px !important;
   margin: 0 auto 6px auto !important;
 }
 .widget-drag-handle:active {
-  background: rgba(196, 181, 253, 0.75) !important;
+  background: rgba(255, 255, 255, 0.6) !important;
 }
 .widget-corner-grip {
   width: 26px !important;
