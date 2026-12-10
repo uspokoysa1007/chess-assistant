@@ -1,5 +1,5 @@
 /**
- * Скрипт сборки мобильной версии Chess Assistant (v2.6 • Mobile Lightspeed + WASM Turbo)
+ * Скрипт сборки мобильной версии Chess Assistant (v2.9 • Mobile Lightspeed + WASM Turbo)
  * Переключает единую кодовую базу в режим IS_MOBILE_BUILD = true,
  * оптимизирует стили под сенсорный экран, упаковывает в chess-assistant_phone.xpi
  * и синхронизирует файл скачивания в site/downloads/chess-assistant_phone.xpi.
@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { packDirectoryToXpi } = require('../scripts/pack-xpi');
 
 global.self = global;
@@ -16,8 +17,15 @@ const SRC_DIR = path.join(ROOT_DIR, 'chess-assistant');
 const PHONE_DIR = path.join(ROOT_DIR, 'chess-assistant_phone');
 const XPI_PATH = path.join(PHONE_DIR, 'chess-assistant_phone.xpi');
 const SITE_DOWNLOAD_PATH = path.join(ROOT_DIR, 'site', 'downloads', 'chess-assistant_phone.xpi');
+const TSCONFIG_PATH = path.join(ROOT_DIR, 'tsconfig.json');
 
-console.log('⚡ [Phone Build] Сборка мобильной версии Chess Assistant v2.6...');
+const srcManifest = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'manifest.json'), 'utf8'));
+const buildVersion = srcManifest.version || '2.9';
+
+console.log(`⚡ [Phone Build] Сборка мобильной версии Chess Assistant v${buildVersion}...`);
+console.log('🔷 [Phone Build] Компиляция TypeScript (tsc)...');
+const tscBin = path.join(ROOT_DIR, 'node_modules', 'typescript', 'bin', 'tsc');
+execFileSync(process.execPath, [tscBin, '-p', TSCONFIG_PATH], { stdio: 'inherit' });
 
 // 1. Очистка и создание структуры
 if (fs.existsSync(PHONE_DIR)) {
@@ -38,11 +46,10 @@ function escapeAndMinifyJson(obj) {
 }
 
 // 3. manifest.json
-const srcManifest = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'manifest.json'), 'utf8'));
 const manifest = {
   manifest_version: 3,
   name: 'Шахматный Помощник (Mobile)',
-  version: srcManifest.version || '2.6',
+  version: buildVersion,
   description: 'Мобильный шахматный плагин со Stockfish 19 WASM Lite',
   permissions: ['activeTab'],
   action: {

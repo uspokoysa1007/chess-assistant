@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "esnext",
+    "moduleDetection": "legacy",
+    "rootDir": "chess-assistant/src",
+    "outDir": "chess-assistant",
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "noEmitOnError": true,
+    "removeComments": false,
+    "skipLibCheck": true
+  },
+  "include": [
+    "chess-assistant/src/**/*.ts",
+    "chess-assistant/src/**/*.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "chess-assistant/dist",
+    "chess-assistant_phone"
+  ]
+}

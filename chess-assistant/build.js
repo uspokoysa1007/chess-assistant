@@ -1,10 +1,11 @@
 /**
- * Скрипт сборки расширения Chess Assistant (PC версия v2.6)
+ * Скрипт сборки расширения Chess Assistant (PC версия v2.9)
  * Собирает проект в dist/, упаковывает в chess-assistant.xpi и очищает временную папку dist/
  */
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { packDirectoryToXpi } = require('../scripts/pack-xpi');
 
 global.self = global;
@@ -12,8 +13,16 @@ global.self = global;
 const ROOT_DIR = __dirname;
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const XPI_PATH = path.join(ROOT_DIR, 'chess-assistant.xpi');
+const TSCONFIG_PATH = path.resolve(ROOT_DIR, '../tsconfig.json');
 
-console.log('🚀 [Build PC] Начало сборки Chess Assistant v2.6 (PC)...');
+const manifestRaw = fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8');
+const manifest = JSON.parse(manifestRaw);
+manifest.version = manifest.version || '2.9';
+
+console.log(`🚀 [Build PC] Начало сборки Chess Assistant v${manifest.version} (PC)...`);
+console.log('🔷 [Build PC] Компиляция TypeScript (tsc)...');
+const tscBin = path.resolve(ROOT_DIR, '../node_modules/typescript/bin/tsc');
+execFileSync(process.execPath, [tscBin, '-p', TSCONFIG_PATH], { stdio: 'inherit' });
 
 // 1. Очистка и создание структуры dist/
 if (fs.existsSync(DIST_DIR)) {
@@ -40,10 +49,6 @@ function escapeAndMinifyJson(obj) {
 
 // 2. Обработка manifest.json
 console.log('📄 [Build PC] Обработка manifest.json...');
-const manifestRaw = fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8');
-const manifest = JSON.parse(manifestRaw);
-
-manifest.version = manifest.version || '2.6';
 manifest.icons = {
   '48': 'icons/pawn.svg',
   '96': 'icons/pawn.svg'

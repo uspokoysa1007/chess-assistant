@@ -1,0 +1,770 @@
+// Фоновый скрипт (background.ts -> background.js)
+// Динамический MultiPV (1 / 3 / 5), расчёт премува (ponder) и мгновенная отмена устаревших задач
+
+(() => {
+const extApi = (typeof browser !== "undefined" ? browser : chrome)!;
+const IS_MOBILE_BUILD: boolean = false;
+
+console.log("♟️ [Background] Запуск фонового скрипта (Dynamic MultiPV & Premove Engine)...");
+
+interface SearchCandidate {
+  move: string | null;
+  score: EvaluationScore | null;
+  ponder: string | null;
+  depth: number;
+  isBound: boolean;
+}
+
+interface MoveInfoEntry {
+  move: string;
+  score: EvaluationScore | null;
+  ponder: string | null;
+  depth: number;
+  isBound: boolean;
+  exactScore: EvaluationScore | null;
+  exactDepth: number;
+}
+
+interface RankedMoveResult {
+  move: string;
+  score: EvaluationScore | null;
+  ponder: string | null;
+  _depth: number;
+  _isBound: boolean;
+}
+
+interface SearchOptions {
+  uciBaseFen?: string | null;
+  uciMoves?: string[] | null;
+  depth?: number | null;
+  movetime?: number | null;
+  noTimeout?: boolean;
+  multiPV?: number;
+  preferCaroKann?: boolean;
+  skipBook?: boolean;
+}
+
+type SearchResolve = (result: AnalysisResponse) => void;
+
+interface ActiveSearchState {
+  fen: string;
+  options: SearchOptions;
+  resolve: SearchResolve;
+  timer: ReturnType<typeof setTimeout> | null;
+  emergencyTimer: ReturnType<typeof setTimeout> | null;
+  stopSent: boolean;
+  cancelled: boolean;
+}
+
+interface QueuedSearch {
+  fen: string;
+  options: SearchOptions;
+  resolve: SearchResolve;
+}
+
+let stockfish: Worker | null = null;
+let isReady = false;
+let isUciOk = false;
+let currentMultiPV = IS_MOBILE_BUILD ? 1 : 3;
+let desiredMultiPV = currentMultiPV;
+
+// Массив кандидатов для MultiPV 1..5: { move, score, ponder }
+let completedDepth = 0;
+let completedCandidates: Array<SearchCandidate | null> = [];
+let activeDepth = 0;
+let activeDepthCandidates: Array<SearchCandidate | null> = [];
+let moveInfoMap = new Map<string, MoveInfoEntry>();
+
+let isSearching = false;
+let currentSearch: ActiveSearchState | null = null;
+let nextSearch: QueuedSearch | null = null;
+let staleBestmovesPending = 0;
+let wedgedWorkerTimer: ReturnType<typeof setTimeout> | null = null;
+
+const EMPTY_SEARCH_RESULT: AnalysisResponse = {
+  cancelled: false,
+  moves: [],
+  ponderMove: null,
+  bestMove: null,
+  bestScore: null
+};
+
+const CANCELLED_SEARCH_RESULT: AnalysisResponse = {
+  cancelled: true,
+  moves: [],
+  ponderMove: null,
+  bestMove: null,
+  bestScore: null
+};
+
+const ERROR_SEARCH_RESULT: AnalysisResponse = {
+  cancelled: true,
+  timedOut: true,
+  moves: [],
+  ponderMove: null,
+  bestMove: null,
+  bestScore: null
+};
+
+function destroyWorker(worker: Worker | null): void {
+  if (!worker) return;
+  worker.onmessage = null;
+  worker.onerror = null;
+  try {
+    worker.terminate();
+  } catch (_) {}
+}
+
+function initStockfish() {
+  if (stockfish) return;
+
+  try {
+    const workerUrl = extApi.runtime.getURL(
+      IS_MOBILE_BUILD ? "background/stockfish-19.js" : "background/stockfish-19-full.js"
+    );
+    const worker = new Worker(workerUrl);
+    stockfish = worker;
+    isReady = false;
+    isUciOk = false;
+
+    worker.onerror = function (err) {
+      if (worker !== stockfish) return;
+      console.error("❌ [Stockfish Worker Error]:", err);
+      stockfish = null;
+      isReady = false;
+      isUciOk = false;
+      staleBestmovesPending = 0;
+      if (wedgedWorkerTimer) {
+        clearTimeout(wedgedWorkerTimer);
+        wedgedWorkerTimer = null;
+      }
+
+      destroyWorker(worker);
+
+      if (currentSearch) {
+        finishCurrentSearch({ ...ERROR_SEARCH_RESULT });
+      }
+      if (nextSearch) {
+        const pending = nextSearch;
+        nextSearch = null;
+        pending.resolve({ ...ERROR_SEARCH_RESULT });
+      }
+    };
+
+    worker.onmessage = function (event) {
+      if (worker !== stockfish) return;
+      const line = typeof event.data === "string" ? event.data : "";
+
+      if (line.startsWith("id name")) {
+        console.log("♟️ [Engine Identification]:", line);
+      }
+
+      if (line === "uciok") {
+        if (!isUciOk) {
+          isUciOk = true;
+          currentMultiPV = desiredMultiPV;
+          if (IS_MOBILE_BUILD) {
+            // Оптимизация параметров WASM-движка под мобильные процессоры
+            worker.postMessage("setoption name Threads value 1");
+            worker.postMessage("setoption name Hash value 16");
+            worker.postMessage("setoption name Ponder value false");
+            worker.postMessage("setoption name Move Overhead value 10");
+          }
+          worker.postMessage(`setoption name MultiPV value ${currentMultiPV}`);
+          worker.postMessage("isready");
+        }
+      }
+
+      if (line === "readyok") {
+        isReady = true;
+        if (IS_MOBILE_BUILD) {
+          console.log(`✅ [Stockfish 19 Lite WASM Mobile] Оптимизирован под мобильный процессор и готов! MultiPV = ${currentMultiPV}`);
+        } else {
+          console.log(`✅ [Stockfish 19 FULL NNUE] Готов! MultiPV = ${currentMultiPV}`);
+        }
+        if (nextSearch && !isSearching && staleBestmovesPending === 0) {
+          const next = nextSearch;
+          nextSearch = null;
+          startSearch(next.fen, next.options, next.resolve);
+        }
+      }
+
+      // Если ждём запоздавший bestmove от принудительно сброшенного расчёта — не смешиваем его с новым
+      if (staleBestmovesPending > 0) {
+        if (line.startsWith("bestmove")) {
+          staleBestmovesPending = Math.max(0, staleBestmovesPending - 1);
+          if (staleBestmovesPending === 0) {
+            if (wedgedWorkerTimer) {
+              clearTimeout(wedgedWorkerTimer);
+              wedgedWorkerTimer = null;
+            }
+            if (nextSearch && stockfish && isReady && !isSearching) {
+              const next = nextSearch;
+              nextSearch = null;
+              startSearch(next.fen, next.options, next.resolve);
+            }
+          }
+        }
+        return;
+      }
+
+      // Универсальный парсинг линий MultiPV (1..5) + второго хода (ponder / премув) с учётом глубины
+      if (line.includes("multipv ") || (currentMultiPV === 1 && line.startsWith("info ") && /\bscore\b/.test(line))) {
+        const mpvMatch = line.match(/\bmultipv\s+(\d+)/);
+        const idx = mpvMatch ? parseInt(mpvMatch[1], 10) - 1 : 0;
+        if (idx >= 0 && idx < currentMultiPV) {
+          const depthMatch = line.match(/\bdepth\s+(\d+)/);
+          const depth = depthMatch ? parseInt(depthMatch[1], 10) : activeDepth;
+          const isBound = /\b(lowerbound|upperbound)\b/.test(line);
+
+          const cpMatch = line.match(/\bscore\s+cp\s+(-?\d+)/);
+          const mateMatch = line.match(/\bscore\s+mate\s+(-?\d+)/);
+          let parsedScore: EvaluationScore | null = null;
+          if (cpMatch) {
+            parsedScore = { type: "cp", value: parseInt(cpMatch[1], 10) };
+          } else if (mateMatch) {
+            parsedScore = { type: "mate", value: parseInt(mateMatch[1], 10) };
+          }
+
+          const pvMatch = line.match(/\bpv\s+(.+)$/);
+          let newMove: string | null = null;
+          let parsedPonder: string | null = null;
+          if (pvMatch) {
+            const pvMoves = pvMatch[1].trim().split(/\s+/);
+            if (pvMoves[0] && pvMoves[0] !== "(none)") {
+              newMove = pvMoves[0];
+              if (pvMoves[1] && pvMoves[1] !== "(none)") {
+                parsedPonder = pvMoves[1];
+              }
+            }
+          }
+
+          if (depth > activeDepth) {
+            // Не сбрасываем активный слой, если на новой глубине пока прилетел только промежуточный bound без полного хода
+            if (!isBound || activeDepth === 0) {
+              const activeValid = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
+              const completedValid = completedCandidates.filter((c) => c && c.move).length;
+              if (activeValid > 0 && (activeValid >= completedValid || completedValid === 0)) {
+                completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
+                completedDepth = activeDepth;
+              }
+              activeDepth = depth;
+              activeDepthCandidates = [];
+            }
+          }
+
+          const prevInfo = newMove ? moveInfoMap.get(newMove) : null;
+          const prevExactScore = prevInfo?.exactScore || null;
+          const prevExactDepth = prevInfo?.exactDepth || 0;
+
+          if (newMove) {
+            const nextExactScore = (!isBound && parsedScore) ? parsedScore : prevExactScore;
+            const nextExactDepth = (!isBound && parsedScore) ? depth : prevExactDepth;
+            if (!prevInfo || depth > prevInfo.depth || (depth === prevInfo.depth && (!isBound || prevInfo.isBound))) {
+              const useExactFallback = Boolean(isBound && prevExactScore);
+              moveInfoMap.set(newMove, {
+                move: newMove,
+                score: (!isBound && parsedScore) ? parsedScore : (prevExactScore || parsedScore || prevInfo?.score || null),
+                ponder: parsedPonder || (prevInfo ? prevInfo.ponder : null),
+                depth: useExactFallback ? prevExactDepth : depth,
+                isBound: useExactFallback ? false : isBound,
+                exactScore: nextExactScore,
+                exactDepth: nextExactDepth
+              });
+            } else if (!isBound && parsedScore && depth >= prevExactDepth) {
+              moveInfoMap.set(newMove, {
+                ...prevInfo,
+                exactScore: parsedScore,
+                exactDepth: depth
+              });
+            }
+          }
+
+          if (depth === activeDepth) {
+            let candidate = activeDepthCandidates[idx];
+            if (!candidate) {
+              candidate = { move: null, score: null, ponder: null, depth, isBound };
+              activeDepthCandidates[idx] = candidate;
+            }
+
+            const moveInfo = newMove ? moveInfoMap.get(newMove) : null;
+            const knownExactScore = moveInfo?.exactScore || null;
+            const knownExactDepth = moveInfo?.exactDepth || depth;
+            if (!isBound && parsedScore) {
+              candidate.score = parsedScore;
+              candidate.isBound = false;
+              candidate.depth = depth;
+            } else if (!candidate.score) {
+              if (knownExactScore) {
+                candidate.score = knownExactScore;
+                candidate.isBound = false;
+                candidate.depth = knownExactDepth;
+              } else {
+                candidate.score = parsedScore || null;
+                candidate.isBound = Boolean(isBound);
+                candidate.depth = depth;
+              }
+            }
+
+            if (newMove && (!isBound || !candidate.move)) {
+              const moveChanged = candidate.move !== newMove;
+              candidate.move = newMove;
+              if (moveChanged && isBound) {
+                if (knownExactScore) {
+                  candidate.score = knownExactScore;
+                  candidate.isBound = false;
+                  candidate.depth = knownExactDepth;
+                } else if (parsedScore) {
+                  candidate.score = parsedScore;
+                  candidate.isBound = true;
+                  candidate.depth = depth;
+                }
+              }
+              if (parsedPonder) {
+                candidate.ponder = parsedPonder;
+              } else if (moveChanged || !isBound) {
+                candidate.ponder = moveInfo?.ponder || null;
+              }
+            }
+
+            const validCount = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
+            const completedCount = completedCandidates.filter((c) => c && c.move).length;
+            if (!isBound && (validCount >= currentMultiPV || (validCount >= completedCount && idx + 1 >= currentMultiPV))) {
+              completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
+              completedDepth = activeDepth;
+            }
+          }
+        }
+      }
+
+      // Завершение анализа позиции
+      if (line.startsWith("bestmove")) {
+        if (!currentSearch) return;
+        const parts = line.trim().split(/\s+/);
+        const bestFromLine = parts[1] && parts[1] !== "(none)" ? parts[1] : null;
+        const ponderFromLine = (parts[2] === "ponder" && parts[3] && parts[3] !== "(none)") ? parts[3] : null;
+
+        const moves = buildMovesResult(bestFromLine, ponderFromLine);
+        const ponderMove = (moves[0]?.move === bestFromLine ? (ponderFromLine || moves[0]?.ponder) : moves[0]?.ponder) || ponderFromLine || null;
+
+        console.log(`🎯 [Stockfish PV=${currentMultiPV}] Ходы:`, moves.map((m) => m.move).join(", "), "| Премув:", ponderMove);
+
+        finishCurrentSearch({
+          cancelled: false,
+          moves,
+          ponderMove,
+          bestMove: moves[0]?.move || null,
+          bestScore: moves[0]?.score || null
+        });
+      }
+    };
+
+    worker.postMessage("uci");
+  } catch (err) {
+    console.error("❌ Ошибка при создании Worker Stockfish:", err);
+    stockfish = null;
+    isReady = false;
+    isUciOk = false;
+  }
+}
+
+function buildMovesResult(fallbackBest: string | null, fallbackPonder: string | null = null): MoveCandidate[] {
+  const result: RankedMoveResult[] = [];
+  const seen = new Set<string>();
+
+  // 1. Сначала берём точные (не bound) кандидаты текущей глубины
+  for (let i = 0; i < activeDepthCandidates.length && result.length < currentMultiPV; i++) {
+    const item = activeDepthCandidates[i];
+    if (item && !item.isBound && item.move && item.move !== "(none)" && !seen.has(item.move)) {
+      seen.add(item.move);
+      result.push({
+        move: item.move,
+        score: item.score ? { ...item.score } : null,
+        ponder: item.ponder || null,
+        _depth: item.depth || activeDepth,
+        _isBound: false
+      });
+    }
+  }
+
+  // 2. Добираем недостающие слоты точными кандидатами с последней завершённой глубины
+  for (let i = 0; i < completedCandidates.length && result.length < currentMultiPV; i++) {
+    const item = completedCandidates[i];
+    if (item && !item.isBound && item.move && item.move !== "(none)" && !seen.has(item.move)) {
+      seen.add(item.move);
+      result.push({
+        move: item.move,
+        score: item.score ? { ...item.score } : null,
+        ponder: item.ponder || null,
+        _depth: item.depth || completedDepth,
+        _isBound: false
+      });
+    }
+  }
+
+  // 3. Только если всё ещё не хватает ходов — используем промежуточные bound-кандидаты как запасной вариант
+  for (let i = 0; i < activeDepthCandidates.length && result.length < currentMultiPV; i++) {
+    const item = activeDepthCandidates[i];
+    if (item && item.move && item.move !== "(none)" && !seen.has(item.move)) {
+      seen.add(item.move);
+      result.push({
+        move: item.move,
+        score: item.score ? { ...item.score } : null,
+        ponder: item.ponder || null,
+        _depth: item.depth || activeDepth,
+        _isBound: Boolean(item.isBound)
+      });
+    }
+  }
+
+  if (fallbackBest && fallbackBest !== "(none)") {
+    const existingIdx = result.findIndex((m) => m.move === fallbackBest);
+    if (existingIdx > 0) {
+      const [bestItem] = result.splice(existingIdx, 1);
+      result.unshift(bestItem);
+    } else if (existingIdx === -1) {
+      const info = moveInfoMap.get(fallbackBest);
+      result.unshift({
+        move: fallbackBest,
+        score: info?.score ? { ...info.score } : null,
+        ponder: fallbackPonder || info?.ponder || null,
+        _depth: info?.depth || activeDepth,
+        _isBound: Boolean(info?.isBound)
+      });
+      if (result.length > currentMultiPV) {
+        result.length = currentMultiPV;
+      }
+    }
+    if (result[0] && result[0].move === fallbackBest && fallbackPonder) {
+      result[0].ponder = fallbackPonder;
+    }
+  }
+
+  // Согласование оценок при смешивании незавершённой новой глубины со старой или bound-оценками:
+  // ход более низкого ранга со старой глубины / bound не может иметь cp-оценку выше хода более высокого ранга
+  for (let i = 1; i < result.length; i++) {
+    const prev = result[i - 1];
+    const curr = result[i];
+    if (
+      prev.score &&
+      curr.score &&
+      prev.score.type === "cp" &&
+      curr.score.type === "cp" &&
+      (curr._depth < prev._depth || curr._isBound) &&
+      curr.score.value > prev.score.value
+    ) {
+      curr.score = { type: "cp", value: prev.score.value };
+    }
+  }
+
+  return result.map(({ move, score, ponder }) => ({ move, score, ponder }));
+}
+
+initStockfish();
+if (self.OpeningBook) {
+  self.OpeningBook.init();
+}
+
+function scheduleEmergencyReset(searchState: ActiveSearchState | null): void {
+  if (!searchState || searchState.emergencyTimer) return;
+  searchState.emergencyTimer = setTimeout(() => {
+    if (currentSearch === searchState) {
+      staleBestmovesPending++;
+      if (wedgedWorkerTimer) clearTimeout(wedgedWorkerTimer);
+      wedgedWorkerTimer = setTimeout(() => {
+        if (staleBestmovesPending > 0) {
+          console.warn("⚠️ [Stockfish] Воркер завис окончательно, перезапускаем...");
+          const hungWorker = stockfish;
+          stockfish = null;
+          isReady = false;
+          isUciOk = false;
+          staleBestmovesPending = 0;
+          wedgedWorkerTimer = null;
+          destroyWorker(hungWorker);
+          if (nextSearch) {
+            initStockfish();
+            if (!stockfish && nextSearch) {
+              const pending = nextSearch;
+              nextSearch = null;
+              pending.resolve({ ...ERROR_SEARCH_RESULT });
+            }
+          }
+        }
+      }, 2500);
+
+      const moves = buildMovesResult(null);
+      const ponderMove = moves[0]?.ponder || null;
+      finishCurrentSearch({
+        cancelled: false,
+        moves,
+        ponderMove,
+        bestMove: moves[0]?.move || null,
+        bestScore: moves[0]?.score || null
+      });
+    }
+  }, 800);
+}
+
+function startSearch(fen: string, options: SearchOptions, resolve: SearchResolve): void {
+  if (!stockfish || !isReady) {
+    if (nextSearch) {
+      nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+    }
+    nextSearch = { fen, options, resolve };
+    initStockfish();
+    if (!stockfish && nextSearch) {
+      const pending = nextSearch;
+      nextSearch = null;
+      pending.resolve({ ...ERROR_SEARCH_RESULT });
+    }
+    return;
+  }
+
+  isSearching = true;
+  completedDepth = 0;
+  completedCandidates = [];
+  activeDepth = 0;
+  activeDepthCandidates = [];
+  moveInfoMap = new Map();
+
+  const movetime = options.movetime || null;
+  const depth = options.depth || null;
+  const noTimeout = Boolean(options.noTimeout);
+  const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
+  desiredMultiPV = requestedPV;
+
+  if (requestedPV !== currentMultiPV) {
+    currentMultiPV = requestedPV;
+    stockfish.postMessage(`setoption name MultiPV value ${currentMultiPV}`);
+  }
+
+  const searchState: ActiveSearchState = {
+    fen,
+    options,
+    resolve,
+    timer: null,
+    emergencyTimer: null,
+    stopSent: false,
+    cancelled: false
+  };
+
+  if (!noTimeout) {
+    const waitLimit = movetime
+      ? Math.max(4500, movetime + 4000)
+      : (depth ? Math.max(12000, depth * 800) : 15000);
+
+    searchState.timer = setTimeout(() => {
+      if (currentSearch === searchState && !searchState.stopSent) {
+        console.warn("⚠️ [Stockfish] Лимит ожидания, отправляем stop:", fen);
+        searchState.stopSent = true;
+        if (stockfish) {
+          stockfish.postMessage("stop");
+        }
+        scheduleEmergencyReset(searchState);
+      }
+    }, waitLimit);
+  }
+
+  currentSearch = searchState;
+
+  const uciBaseFen = typeof options.uciBaseFen === "string" ? options.uciBaseFen.trim() : "";
+  const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : [];
+
+  if (uciBaseFen && uciMoves.length > 0) {
+    stockfish.postMessage(`position fen ${uciBaseFen} moves ${uciMoves.join(" ")}`);
+  } else {
+    stockfish.postMessage(`position fen ${fen}`);
+  }
+  if (movetime && depth) {
+    stockfish.postMessage(`go depth ${depth} movetime ${movetime}`);
+  } else if (movetime) {
+    stockfish.postMessage(`go movetime ${movetime}`);
+  } else {
+    stockfish.postMessage(`go depth ${depth || 14}`);
+  }
+}
+
+function finishCurrentSearch(result: AnalysisResponse): void {
+  if (currentSearch) {
+    if (currentSearch.timer) {
+      clearTimeout(currentSearch.timer);
+    }
+    if (currentSearch.emergencyTimer) {
+      clearTimeout(currentSearch.emergencyTimer);
+    }
+    const cb = currentSearch.resolve;
+    const wasCancelled = currentSearch.cancelled;
+    currentSearch = null;
+    isSearching = false;
+    if (cb) {
+      cb(wasCancelled ? { ...CANCELLED_SEARCH_RESULT } : result);
+    }
+  } else {
+    isSearching = false;
+  }
+
+  // Запускаем самую свежую позицию из очереди, если она ждёт и движок свободен от старых хвостов
+  if (nextSearch && stockfish && isReady && staleBestmovesPending === 0) {
+    const next = nextSearch;
+    nextSearch = null;
+    startSearch(next.fen, next.options, next.resolve);
+  }
+}
+
+function stopActiveSearch(): void {
+  if (nextSearch) {
+    nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+    nextSearch = null;
+  }
+  if (currentSearch) {
+    currentSearch.cancelled = true;
+    if (!currentSearch.stopSent && stockfish) {
+      currentSearch.stopSent = true;
+      stockfish.postMessage("stop");
+    }
+    scheduleEmergencyReset(currentSearch);
+  }
+}
+
+function calculateMove(fen: string, options: SearchOptions = {}): Promise<AnalysisResponse> {
+  return new Promise((resolve) => {
+    if (typeof fen !== "string" || !fen.trim()) {
+      resolve({ ...EMPTY_SEARCH_RESULT });
+      return;
+    }
+
+    const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
+    let bookMoves: BookMoveCandidate[] = [];
+    let bookSource = "";
+    if (!options.skipBook) {
+      if (options.preferCaroKann && self.OpeningBook && typeof self.OpeningBook.lookupCaroKann === "function") {
+        bookMoves = self.OpeningBook.lookupCaroKann(fen, requestedPV);
+        if (bookMoves.length > 0) bookSource = "CaroKann";
+      }
+      if (bookMoves.length === 0 && self.OpeningBook && self.OpeningBook.isLoaded()) {
+        bookMoves = self.OpeningBook.lookup(fen, requestedPV);
+        if (bookMoves.length > 0) bookSource = "OpeningBook";
+      }
+    }
+    if (bookMoves.length > 0) {
+      stopActiveSearch();
+      console.log(`📖 [${bookSource} PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
+      resolve({
+        cancelled: false,
+        fromBook: true,
+        moves: bookMoves,
+        ponderMove: null,
+        bestMove: bookMoves[0].move,
+        bestScore: null
+      });
+      return;
+    }
+
+    initStockfish();
+
+    if (!stockfish) {
+      resolve({ ...ERROR_SEARCH_RESULT });
+      return;
+    }
+
+    if (!isReady || staleBestmovesPending > 0) {
+      if (nextSearch) {
+        nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+      }
+      nextSearch = { fen, options, resolve };
+      return;
+    }
+
+    if (!isSearching) {
+      startSearch(fen, options, resolve);
+      return;
+    }
+
+    // Движок занят предыдущей задачей: помечаем её отменённой и прерываем!
+    if (currentSearch) {
+      currentSearch.cancelled = true;
+      if (!currentSearch.stopSent) {
+        currentSearch.stopSent = true;
+        stockfish.postMessage("stop");
+      }
+      scheduleEmergencyReset(currentSearch);
+    }
+
+    if (nextSearch) {
+      nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
+    }
+    nextSearch = { fen, options, resolve };
+  });
+}
+
+// Связь через sendMessage
+extApi.runtime.onMessage.addListener((rawRequest, _sender, sendResponse) => {
+  if (!rawRequest || typeof rawRequest !== "object") return false;
+  const request = rawRequest as Partial<ExtensionMessage>;
+
+  if (request.type === "ANALYZE_POSITION") {
+    const req = request as AnalyzePositionMessage;
+    calculateMove(req.fen, {
+      uciBaseFen: req.uciBaseFen || null,
+      uciMoves: Array.isArray(req.uciMoves) ? req.uciMoves : null,
+      depth: req.depth,
+      movetime: req.movetime,
+      noTimeout: Boolean(req.noTimeout),
+      multiPV: req.multiPV,
+      preferCaroKann: Boolean(req.preferCaroKann),
+      skipBook: Boolean(req.skipBook)
+    }).then((res) => {
+      try {
+        sendResponse(res);
+      } catch (_) {}
+    });
+    return true;
+  }
+
+  if (request.type === "STOP_ANALYSIS") {
+    stopActiveSearch();
+    try {
+      sendResponse({ ok: true });
+    } catch (_) {}
+    return false;
+  }
+
+  if (request.type === "SET_MULTIPV") {
+    const req = request as SetMultiPVMessage;
+    const pv = Math.max(1, Math.min(5, req.multiPV || (IS_MOBILE_BUILD ? 1 : 3)));
+    desiredMultiPV = pv;
+    initStockfish();
+    if (stockfish && isReady && !isSearching && staleBestmovesPending === 0 && pv !== currentMultiPV) {
+      currentMultiPV = pv;
+      stockfish.postMessage(`setoption name MultiPV value ${currentMultiPV}`);
+    }
+    try {
+      sendResponse({ ok: true, multiPV: pv });
+    } catch (_) {}
+    return false;
+  }
+});
+
+// Обработчик клика по иконке пешки на панели инструментов браузера
+const actionApi = extApi.action || extApi.browserAction;
+if (actionApi && actionApi.onClicked) {
+  actionApi.onClicked.addListener((tab) => {
+    if (tab && tab.id) {
+      if (typeof browser !== "undefined" && browser.tabs && browser.tabs.sendMessage) {
+        const res = browser.tabs.sendMessage(tab.id, { type: "TOGGLE_WIDGET" });
+        if (res && typeof (res as Promise<unknown>).catch === "function") {
+          (res as Promise<unknown>).catch(() => {
+            // Игнорируем ошибку на страницах, где нет content script
+          });
+        }
+      } else if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.sendMessage) {
+        chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_WIDGET" }, () => {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            // Игнорируем ошибку на страницах, где нет content script
+          }
+        });
+      }
+    }
+  });
+}
+})();
