@@ -1,6 +1,6 @@
 /* ==========================================================================
    Chess Assistant — Стили оверлея доски и плавающего виджета (Vercel Style)
-   Chesscom bloat
+   ChessCom is bloat
    ========================================================================== */
 
 wc-chess-board,
@@ -54,7 +54,7 @@ chess-board,
   transition: all 0.2s ease;
 }
 
-.widget-body {
+#chess-assistant-widget .widget-body {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
@@ -78,7 +78,7 @@ chess-board,
 }
 
 /* Шапка виджета */
-.widget-header {
+#chess-assistant-widget .widget-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -86,15 +86,15 @@ chess-board,
   cursor: grab;
 }
 
-.widget-header:active {
+#chess-assistant-widget .widget-header:active {
   cursor: grabbing;
 }
 
-#chess-assistant-widget.minimized .widget-header {
+#chess-assistant-widget.minimized #chess-assistant-widget .widget-header {
   margin-bottom: 0;
 }
 
-.widget-header h3 {
+#chess-assistant-widget .widget-header h3 {
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
@@ -105,13 +105,13 @@ chess-board,
   gap: 5px;
 }
 
-.widget-header .header-controls {
+#chess-assistant-widget .widget-header .header-controls {
   display: flex;
   align-items: center;
   gap: 5px;
 }
 
-.widget-header .badge {
+#chess-assistant-widget .widget-header .badge {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9.5px;
   background: var(--theme-badge-bg);
@@ -121,7 +121,7 @@ chess-board,
   border: 1px solid var(--theme-badge-border);
 }
 
-.btn-settings {
+#chess-assistant-widget .btn-settings {
   background: #141414 !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   color: #a1a1a1 !important;
@@ -136,13 +136,13 @@ chess-board,
   justify-content: center !important;
 }
 
-.btn-settings:hover {
+#chess-assistant-widget .btn-settings:hover {
   background: #ededed !important;
   border-color: #ededed !important;
   color: #000000 !important;
 }
 
-.btn-minimize {
+#chess-assistant-widget .btn-minimize {
   background: transparent !important;
   border: none !important;
   color: #707070 !important;
@@ -153,18 +153,18 @@ chess-board,
   line-height: 1 !important;
 }
 
-.btn-minimize:hover {
+#chess-assistant-widget .btn-minimize:hover {
   color: #ededed !important;
 }
 
 /* Переключатель платформы */
-.platform-switch-row {
+#chess-assistant-widget .platform-switch-row {
   display: flex;
   gap: 4px;
   margin-bottom: 6px;
 }
 
-.btn-platform-pill {
+#chess-assistant-widget .btn-platform-pill {
   flex: 1;
   background: #0a0a0a !important;
   color: #a1a1a1 !important;
@@ -182,13 +182,13 @@ chess-board,
   user-select: none !important;
 }
 
-.btn-platform-pill:hover {
+#chess-assistant-widget .btn-platform-pill:hover {
   background: #161616 !important;
   color: #ededed !important;
   border-color: rgba(255, 255, 255, 0.24) !important;
 }
 
-.btn-platform-pill.active {
+#chess-assistant-widget .btn-platform-pill.active {
   background: #ededed !important;
   color: #000000 !important;
   font-weight: 600 !important;
@@ -196,7 +196,7 @@ chess-board,
 }
 
 /* Шкала преимущества (Eval Bar) */
-.widget-eval-row {
+#chess-assistant-widget .widget-eval-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -207,19 +207,19 @@ chess-board,
   padding: 5px 8px;
 }
 
-.widget-eval-bar-line {
+#chess-assistant-widget .widget-eval-bar-line {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.widget-eval-title {
+#chess-assistant-widget .widget-eval-title {
   font-size: 10.5px;
   color: #a1a1a1;
   font-weight: 500;
 }
 
-.widget-eval-track {
+#chess-assistant-widget .widget-eval-track {
   flex: 1;
   height: 6px;
   background: #1f1f1f;
@@ -229,7 +229,7 @@ chess-board,
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.widget-eval-fill {
+#chess-assistant-widget .widget-eval-fill {
   height: 100%;
   width: 50%;
   background: #ededed;
@@ -237,7 +237,7 @@ chess-board,
   transition: width 0.3s ease;
 }
 
-.widget-eval-score {
+#chess-assistant-widget .widget-eval-score {
   font-size: 11.5px;
   font-weight: 700;
   color: #3ecf8e;
@@ -246,24 +246,24 @@ chess-board,
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.widget-eval-desc {
+#chess-assistant-widget .widget-eval-desc {
   font-size: 10px;
   color: #707070;
   font-weight: 500;
 }
 
 /* Выпадающая панель настроек */
-.widget-settings-panel {
+#chess-assistant-widget .widget-settings-panel {
   background: #000000;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;
   padding: 6px 8px;
   margin-bottom: 6px;
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6);
-  animation: fadeIn 0.15s ease;
+  animation: chess-assistant-fadeIn 0.15s ease;
 }
 
-@keyframes fadeIn {
+@keyframes chess-assistant-fadeIn {
   from {
     opacity: 0;
     transform: translateY(-2px);
@@ -274,7 +274,7 @@ chess-board,
   }
 }
 
-.settings-panel-header {
+#chess-assistant-widget .settings-panel-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -286,7 +286,7 @@ chess-board,
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.btn-panel-close {
+#chess-assistant-widget .btn-panel-close {
   background: transparent !important;
   border: none !important;
   color: #707070 !important;
@@ -297,19 +297,19 @@ chess-board,
   flex: none !important;
 }
 
-.btn-panel-close:hover {
+#chess-assistant-widget .btn-panel-close:hover {
   color: #ededed !important;
 }
 
-.setting-item {
+#chess-assistant-widget .setting-item {
   margin-bottom: 4px;
 }
 
-.setting-item:last-of-type {
+#chess-assistant-widget .setting-item:last-of-type {
   margin-bottom: 2px;
 }
 
-.setting-label-row {
+#chess-assistant-widget .setting-label-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -321,32 +321,32 @@ chess-board,
   letter-spacing: 0.4px;
 }
 
-.setting-label-row span {
+#chess-assistant-widget .setting-label-row span {
   display: flex;
   align-items: center;
   gap: 3px;
 }
 
-.arrow-mode-column {
+#chess-assistant-widget .arrow-mode-column {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-top: 2px;
 }
 
-.arrow-mode-btn {
+#chess-assistant-widget .arrow-mode-btn {
   text-align: left !important;
   padding: 5px 8px !important;
   border-radius: 6px !important;
 }
 
-.style-buttons-row {
+#chess-assistant-widget .style-buttons-row {
   display: flex;
   gap: 4px;
   margin-top: 2px;
 }
 
-.btn-style-pill {
+#chess-assistant-widget .btn-style-pill {
   flex: 1;
   background: #0a0a0a !important;
   color: #a1a1a1 !important;
@@ -360,20 +360,20 @@ chess-board,
   white-space: nowrap !important;
 }
 
-.btn-style-pill:hover {
+#chess-assistant-widget .btn-style-pill:hover {
   background: #161616 !important;
   color: #ededed !important;
   border-color: rgba(255, 255, 255, 0.24) !important;
 }
 
-.btn-style-pill.active {
+#chess-assistant-widget .btn-style-pill.active {
   background: #ededed !important;
   color: #000000 !important;
   font-weight: 600 !important;
   border-color: #ededed !important;
 }
 
-.btn-legit-pill {
+#chess-assistant-widget .btn-legit-pill {
   padding: 5px 8px !important;
   font-size: 10px !important;
   display: flex !important;
@@ -383,17 +383,17 @@ chess-board,
 }
 
 /* Режимы скорости */
-.speed-modes-container {
+#chess-assistant-widget .speed-modes-container {
   margin-bottom: 6px;
 }
 
-.speed-modes-grid {
+#chess-assistant-widget .speed-modes-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
 }
 
-.btn-speed-pill {
+#chess-assistant-widget .btn-speed-pill {
   background: #0a0a0a !important;
   color: #a1a1a1 !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
@@ -409,13 +409,13 @@ chess-board,
   text-overflow: ellipsis !important;
 }
 
-.btn-speed-pill:hover {
+#chess-assistant-widget .btn-speed-pill:hover {
   background: #161616 !important;
   color: #ededed !important;
   border-color: rgba(255, 255, 255, 0.24) !important;
 }
 
-.btn-speed-pill.active {
+#chess-assistant-widget .btn-speed-pill.active {
   background: #ededed !important;
   color: #000000 !important;
   font-weight: 600 !important;
@@ -423,14 +423,14 @@ chess-board,
 }
 
 /* Основные кнопки управления (Обновить / Отключить) */
-.chess-controls-group {
+#chess-assistant-widget .chess-controls-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-bottom: 5px;
 }
 
-.chess-row {
+#chess-assistant-widget .chess-row {
   display: flex;
   gap: 5px;
   align-items: center;
@@ -467,19 +467,19 @@ chess-board,
   border-color: #cfcfcf;
 }
 
-.btn-toggle-hints.hints-off {
+#chess-assistant-widget .btn-toggle-hints.hints-off {
   background: rgba(239, 68, 68, 0.14) !important;
   border-color: rgba(239, 68, 68, 0.4) !important;
   color: #fca5a5 !important;
 }
 
-.btn-toggle-hints.hints-off:hover {
+#chess-assistant-widget .btn-toggle-hints.hints-off:hover {
   background: rgba(239, 68, 68, 0.28) !important;
   color: #ffffff !important;
 }
 
 /* Переключатели (чекбоксы) и лог ходов */
-.chess-toggle-label {
+#chess-assistant-widget .chess-toggle-label {
   font-size: 10px;
   color: #a1a1a1;
   display: flex;
@@ -490,11 +490,11 @@ chess-board,
   white-space: nowrap;
 }
 
-.chess-toggle-label:hover {
+#chess-assistant-widget .chess-toggle-label:hover {
   color: #ededed;
 }
 
-.chess-toggle-label input[type="checkbox"] {
+#chess-assistant-widget .chess-toggle-label input[type="checkbox"] {
   cursor: pointer;
   accent-color: #ededed;
   width: 12px;
@@ -516,7 +516,7 @@ chess-board,
 }
 
 /* Ватермарка и ссылки */
-.chess-watermark {
+#chess-assistant-widget .chess-watermark {
   margin-top: 8px;
   padding-top: 6px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
@@ -533,7 +533,7 @@ chess-board,
   text-rendering: optimizeLegibility;
 }
 
-.chess-watermark a {
+#chess-assistant-widget .chess-watermark a {
   color: #ededed !important;
   text-decoration: none !important;
   font-weight: 500;
@@ -542,12 +542,12 @@ chess-board,
   transition: color 0.15s ease;
 }
 
-.chess-watermark a:hover {
+#chess-assistant-widget .chess-watermark a:hover {
   text-decoration: underline !important;
   color: #ffffff !important;
 }
 
-.watermark-links {
+#chess-assistant-widget .watermark-links {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -556,12 +556,12 @@ chess-board,
   letter-spacing: 0.1px;
 }
 
-.watermark-sep {
+#chess-assistant-widget .watermark-sep {
   color: #444444;
   font-size: 9.5px;
 }
 
-.watermark-download {
+#chess-assistant-widget .watermark-download {
   font-size: 10px;
   margin-top: 3px;
   color: #707070;
@@ -569,24 +569,24 @@ chess-board,
   line-height: 1.45;
 }
 
-.watermark-download div:first-child {
+#chess-assistant-widget .watermark-download div:first-child {
   color: #707070;
   font-size: 9.5px;
   margin-bottom: 1px;
 }
 
-.watermark-download a {
+#chess-assistant-widget .watermark-download a {
   color: #a1a1a1 !important;
   font-weight: 500;
   white-space: nowrap;
 }
 
-.watermark-download a:hover {
+#chess-assistant-widget .watermark-download a:hover {
   color: #ededed !important;
 }
 
 /* Ручка перетаскивания и угловые зоны */
-.widget-drag-handle {
+#chess-assistant-widget .widget-drag-handle {
   width: 36px;
   height: 4px;
   background: rgba(255, 255, 255, 0.25);
@@ -597,23 +597,23 @@ chess-board,
   transition: background 0.2s ease;
 }
 
-.widget-drag-handle:active {
+#chess-assistant-widget .widget-drag-handle:active {
   cursor: grabbing;
   background: rgba(255, 255, 255, 0.55);
 }
 
-#chess-assistant-widget.minimized .widget-drag-handle {
+#chess-assistant-widget.minimized #chess-assistant-widget .widget-drag-handle {
   display: none !important;
 }
 
-.legit-delay-row {
+#chess-assistant-widget .legit-delay-row {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
   margin-top: 2px;
 }
 
-.btn-delay-pill {
+#chess-assistant-widget .btn-delay-pill {
   flex: 1 1 calc(25% - 3px);
   min-width: 44px;
   padding: 4px 2px !important;
@@ -621,7 +621,7 @@ chess-board,
   text-align: center !important;
 }
 
-.widget-corner-grip {
+#chess-assistant-widget .widget-corner-grip {
   position: absolute;
   width: 18px;
   height: 18px;
@@ -633,13 +633,13 @@ chess-board,
   z-index: 10;
 }
 
-.widget-corner-grip:hover,
-.widget-corner-grip:active {
+#chess-assistant-widget .widget-corner-grip:hover,
+#chess-assistant-widget .widget-corner-grip:active {
   opacity: 0.9;
   cursor: grabbing;
 }
 
-.widget-corner-grip.bl {
+#chess-assistant-widget .widget-corner-grip.bl {
   bottom: 4px;
   left: 4px;
   border-bottom: 2px solid #a1a1a1;
@@ -647,7 +647,7 @@ chess-board,
   border-bottom-left-radius: 5px;
 }
 
-.widget-corner-grip.br {
+#chess-assistant-widget .widget-corner-grip.br {
   bottom: 4px;
   right: 4px;
   border-bottom: 2px solid #a1a1a1;
@@ -655,6 +655,6 @@ chess-board,
   border-bottom-right-radius: 5px;
 }
 
-#chess-assistant-widget.minimized .widget-corner-grip {
+#chess-assistant-widget.minimized #chess-assistant-widget .widget-corner-grip {
   display: none !important;
 }

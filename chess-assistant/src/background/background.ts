@@ -42,6 +42,7 @@ interface SearchOptions {
   multiPV?: number;
   preferCaroKann?: boolean;
   skipBook?: boolean;
+  tablebaseTimeoutMs?: number;
 }
 
 type SearchResolve = (result: AnalysisResponse) => void;
@@ -631,7 +632,7 @@ interface LichessTablebaseResponse {
 }
 
 const TABLEBASE_API_URL = "https://tablebase.lichess.ovh/standard";
-const TABLEBASE_TIMEOUT_MS = 100;
+const TABLEBASE_DEFAULT_TIMEOUT_MS = 450;
 const TABLEBASE_CACHE_LIMIT = 256;
 const tablebaseCache = new Map<string, MoveCandidate[]>();
 let tablebaseSeq = 0;
@@ -693,7 +694,11 @@ function tablebaseMoveToScore(move: LichessTablebaseMove): EvaluationScore {
   }
 }
 
-async function lookupTablebase(fen: string, maxMoves: number): Promise<MoveCandidate[] | null> {
+async function lookupTablebase(
+  fen: string,
+  maxMoves: number,
+  timeoutMs: number = TABLEBASE_DEFAULT_TIMEOUT_MS
+): Promise<MoveCandidate[] | null> {
   if (typeof fetch !== "function") return null;
   const cacheKey = getTablebaseCacheKey(fen);
   const cached = tablebaseCache.get(cacheKey);
@@ -701,8 +706,9 @@ async function lookupTablebase(fen: string, maxMoves: number): Promise<MoveCandi
     return cached.slice(0, Math.max(1, maxMoves));
   }
 
+  const effectiveTimeout = Math.max(120, Math.min(2000, Math.round(timeoutMs || TABLEBASE_DEFAULT_TIMEOUT_MS)));
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), TABLEBASE_TIMEOUT_MS) : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
 
   try {
     const url = `${TABLEBASE_API_URL}?fen=${encodeURIComponent(fen.trim())}`;
@@ -787,7 +793,7 @@ function calculateMove(fen: string, options: SearchOptions = {}): Promise<Analys
     }
 
     if (!options.skipBook && canProbeTablebase(fen)) {
-      const tbMoves = await lookupTablebase(fen, requestedPV);
+      const tbMoves = await lookupTablebase(fen, requestedPV, options.tablebaseTimeoutMs);
       if (reqSeq !== tablebaseSeq) {
         resolve({ ...CANCELLED_SEARCH_RESULT });
         return;
@@ -859,7 +865,8 @@ extApi.runtime.onMessage.addListener((rawRequest, _sender, sendResponse) => {
       noTimeout: Boolean(req.noTimeout),
       multiPV: req.multiPV,
       preferCaroKann: Boolean(req.preferCaroKann),
-      skipBook: Boolean(req.skipBook)
+      skipBook: Boolean(req.skipBook),
+      tablebaseTimeoutMs: req.tablebaseTimeoutMs
     }).then((res) => {
       try {
         sendResponse(res);

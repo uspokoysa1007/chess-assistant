@@ -34,6 +34,7 @@ interface BookMoveCandidate {
 interface AnalysisResponse {
   cancelled: boolean;
   timedOut?: boolean;
+  failed?: boolean;
   fromBook?: boolean;
   fromTablebase?: boolean;
   moves: MoveCandidate[];
@@ -60,6 +61,7 @@ interface AnalyzePositionMessage {
   multiPV?: number;
   preferCaroKann?: boolean;
   skipBook?: boolean;
+  tablebaseTimeoutMs?: number;
 }
 
 interface SetMultiPVMessage {

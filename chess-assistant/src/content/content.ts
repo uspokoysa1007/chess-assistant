@@ -76,7 +76,7 @@ interface BoardAdapter {
   isAnimating?(board?: HTMLElement | null): boolean;
   detectTurnFromHighlights(board: HTMLElement | null): ChessColor | null;
   detectTurnFromMoveList(moveNodes: Element[], selectedIdx: number): ChessColor;
-  detectTurn(board: HTMLElement | null): ChessColor;
+  detectTurn(board: HTMLElement | null, fenRanks?: string): ChessColor;
   getCastlingAndEnPassant(
     board: HTMLElement | null,
     grid: Array<Array<string | null>>,
@@ -94,6 +94,7 @@ interface RequestMovesConfig {
   useGameHistory?: boolean;
   preferCaroKann?: boolean;
   skipBook?: boolean;
+  tablebaseTimeoutMs?: number;
 }
 
 function safeGetStorage(key: string, fallback: string | null = null): string | null {
@@ -729,11 +730,17 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
       const activePlyCount = activeIdx + 1;
       return activePlyCount % 2 === 1 ? "b" : "w";
     },
-    detectTurn(board) {
+    detectTurn(board, fenRanks = "") {
       const isFlipped = this.isBoardFlipped(board);
       const moveNodes = findFirstNonEmptySelector(CHESSCOM_MOVE_SELECTORS);
       const selectedIdx = moveNodes.findIndex((n) => n.classList.contains("selected") || !!n.querySelector(".selected"));
-      const isViewingPast = selectedIdx !== -1 && selectedIdx + 1 < moveNodes.length;
+      const highlights = getChesscomLastMoveHighlights(board);
+      const isAtZeroPly =
+        moveNodes.length > 0 &&
+        selectedIdx === -1 &&
+        highlights.length === 0 &&
+        (!fenRanks || fenRanks === STANDARD_START_FEN_RANKS);
+      const isViewingPast = isAtZeroPly || (selectedIdx !== -1 && selectedIdx + 1 < moveNodes.length);
 
       // 1. Проверяем часы с активным ходом на Chess.com (если не смотрим историю партии)
       if (!isViewingPast) {
@@ -893,6 +900,7 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
       const grid: Array<Array<string | null>> = Array.from({ length: 8 }, () => Array<string | null>(8).fill(null));
       const pieces = board.querySelectorAll(".piece:not(.ghost):not(.element-pool)");
       pieces.forEach((p) => {
+        if (!isElementVisible(p) || p.closest(".element-pool")) return;
         const classes = Array.from(p.classList);
         const typeClass = classes.find((c) => /^[wb][pnbrqk]$/.test(c));
         const squareClass = classes.find((c) => /^square-[1-8]{2}$/.test(c));
@@ -928,7 +936,7 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
       if (!fenRanks.includes("K") || !fenRanks.includes("k")) {
         return "";
       }
-      const activeTurn = this.detectTurn(board);
+      const activeTurn = this.detectTurn(board, fenRanks);
       const { rights, enPassant, fullMove } = this.getCastlingAndEnPassant(board, grid, activeTurn, fenRanks);
       const posKey = `${fenRanks} ${activeTurn} ${rights} ${enPassant}`;
       const halfMove = updateReversibleHistory(posKey, fullMove, this.isDragging(board));
@@ -939,9 +947,14 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
   lichess: {
     name: "Lichess",
     getBoardElement() {
-      return document.querySelector<HTMLElement>(".round__app cg-board, .main-board cg-board, .analyse__app cg-board, .puzzle__board cg-board, .puzzle-app cg-board, cg-board") ||
-             document.querySelector<HTMLElement>(".cg-wrap") ||
-             document.querySelector<HTMLElement>("main.round cg-board");
+      return document.querySelector<HTMLElement>(".round__app cg-board") ||
+             document.querySelector<HTMLElement>("main.round cg-board") ||
+             document.querySelector<HTMLElement>(".main-board cg-board") ||
+             document.querySelector<HTMLElement>(".analyse__app cg-board") ||
+             document.querySelector<HTMLElement>(".puzzle__board cg-board") ||
+             document.querySelector<HTMLElement>(".puzzle-app cg-board") ||
+             document.querySelector<HTMLElement>("cg-board") ||
+             document.querySelector<HTMLElement>(".cg-wrap");
     },
     isBoardFlipped(board) {
       const wrap = board ? (board.closest(".cg-wrap") || board) : document.querySelector(".cg-wrap");
@@ -1016,11 +1029,17 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
       const activePlyCount = idx + 1 + (startsWithBlackPlaceholder ? 1 : 0);
       return activePlyCount % 2 === 1 ? "b" : "w";
     },
-    detectTurn(board) {
+    detectTurn(board, fenRanks = "") {
       const isFlipped = this.isBoardFlipped(board);
       const moves = findFirstNonEmptySelector(LICHESS_MOVE_SELECTORS);
       const activeIdx = moves.findIndex((n) => n.classList.contains("active"));
-      const isViewingPast = activeIdx !== -1 && activeIdx + 1 < moves.length;
+      const lastMoves = board ? queryVisibleElements(board, "square.last-move:not(.current-premove)") : [];
+      const isAtZeroPly =
+        moves.length > 0 &&
+        activeIdx === -1 &&
+        lastMoves.length === 0 &&
+        (!fenRanks || fenRanks === STANDARD_START_FEN_RANKS);
+      const isViewingPast = isAtZeroPly || (activeIdx !== -1 && activeIdx + 1 < moves.length);
 
       // 1. Проверяем часы по прямому цвету и позиции (если не смотрим историю партии)
       if (!isViewingPast) {
@@ -1245,7 +1264,7 @@ const Adapters: Record<PlatformId, BoardAdapter> = {
       if (!fenRanks.includes("K") || !fenRanks.includes("k")) {
         return "";
       }
-      const activeTurn = this.detectTurn(board);
+      const activeTurn = this.detectTurn(board, fenRanks);
       const { rights, enPassant, fullMove } = this.getCastlingAndEnPassant(board, grid, activeTurn, fenRanks);
       const posKey = `${fenRanks} ${activeTurn} ${rights} ${enPassant}`;
       const halfMove = updateReversibleHistory(posKey, fullMove, hasDragging);
@@ -1277,8 +1296,8 @@ function isBoardAnimating(board?: HTMLElement | null): boolean {
   const adapter = getAdapter();
   return adapter && adapter.isAnimating ? adapter.isAnimating(board || getBoardElement()) : false;
 }
-function detectTurn(board?: HTMLElement | null): ChessColor {
-  return getAdapter().detectTurn(board || getBoardElement());
+function detectTurn(board?: HTMLElement | null, fenRanks?: string): ChessColor {
+  return getAdapter().detectTurn(board || getBoardElement(), fenRanks);
 }
 function parseBoardToFEN(board?: HTMLElement | null): string {
   const targetBoard = board || getBoardElement();
@@ -1777,11 +1796,12 @@ function isPositionOutdated(fen: string, myColor: ChessColor, reqId?: number): b
 
   const liveBoard = getBoardElement();
   if (!liveBoard) return true;
+  if (isBoardAnimating(liveBoard)) return true;
   const liveFEN = parseBoardToFEN(liveBoard);
-  if (liveFEN && getFenPositionKey(liveFEN) !== getFenPositionKey(fen)) {
+  if (!liveFEN || getFenPositionKey(liveFEN) !== getFenPositionKey(fen)) {
     return true;
   }
-  const liveTurn = detectTurn(liveBoard);
+  const liveTurn = detectTurn(liveBoard, liveFEN.split(/\s+/)[0]);
   if (liveTurn === myColor) {
     return true;
   }
@@ -1861,7 +1881,8 @@ function requestMovesFromBackground(fen: string, cfg: RequestMovesConfig = {}): 
       noTimeout: Boolean(cfg.noTimeout),
       multiPV: cfg.multiPV || defaultPV,
       preferCaroKann: Boolean(cfg.preferCaroKann),
-      skipBook: Boolean(cfg.skipBook)
+      skipBook: Boolean(cfg.skipBook),
+      tablebaseTimeoutMs: cfg.tablebaseTimeoutMs
     };
 
     const finish = (res: AnalysisResponse | null, hadError = false) => {
@@ -1874,6 +1895,7 @@ function requestMovesFromBackground(fen: string, cfg: RequestMovesConfig = {}): 
           resolve({
             cancelled: hadError,
             timedOut: hadError,
+            failed: true,
             moves: [],
             ponderMove: null,
             bestMove: null,
@@ -2500,6 +2522,14 @@ let expandedOnPointerUp = false;
 let interactionEndTimer: ReturnType<typeof setTimeout> | null = null;
 let dragResetTimer: ReturnType<typeof setTimeout> | null = null;
 
+function getViewportWidth(): number {
+  return document.documentElement?.clientWidth || window.innerWidth;
+}
+
+function getViewportHeight(): number {
+  return document.documentElement?.clientHeight || window.innerHeight;
+}
+
 function clampWidgetCoord(value: number, maxVal: number): number {
   const minVal = maxVal < 4 ? 0 : 4;
   return Math.max(minVal, Math.min(maxVal, value));
@@ -2509,15 +2539,17 @@ function clampWidgetPosition(): void {
   const widget = document.getElementById("chess-assistant-widget");
   if (!widget || !widget.offsetWidth || !widget.offsetHeight) return;
   const rect = widget.getBoundingClientRect();
-  const maxRight = Math.max(0, window.innerWidth - widget.offsetWidth - 4);
-  const maxBottom = Math.max(0, window.innerHeight - widget.offsetHeight - 4);
+  const vw = getViewportWidth();
+  const vh = getViewportHeight();
+  const maxRight = Math.max(0, vw - widget.offsetWidth - 4);
+  const maxBottom = Math.max(0, vh - widget.offsetHeight - 4);
   let currentRight = parseFloat(widget.style.right);
   if (isNaN(currentRight)) {
-    currentRight = window.innerWidth - rect.right;
+    currentRight = vw - rect.right;
   }
   let currentBottom = parseFloat(widget.style.bottom);
   if (isNaN(currentBottom)) {
-    currentBottom = window.innerHeight - rect.bottom;
+    currentBottom = vh - rect.bottom;
   }
   const clampedRight = clampWidgetCoord(currentRight, maxRight);
   const clampedBottom = clampWidgetCoord(currentBottom, maxBottom);
@@ -2543,8 +2575,8 @@ function onDragStart(clientX: number, clientY: number, target: EventTarget | nul
     startX = clientX;
     startY = clientY;
     const rect = widget.getBoundingClientRect();
-    startRight = window.innerWidth - rect.right;
-    startBottom = window.innerHeight - rect.bottom;
+    startRight = getViewportWidth() - rect.right;
+    startBottom = getViewportHeight() - rect.bottom;
     isWidgetDragging = true;
     hasWidgetDragged = false;
     return true;
@@ -2572,8 +2604,8 @@ function onDragStart(clientX: number, clientY: number, target: EventTarget | nul
     clearTimeout(dragResetTimer ?? undefined);
     startX = clientX;
     startY = clientY;
-    startRight = window.innerWidth - rect.right;
-    startBottom = window.innerHeight - rect.bottom;
+    startRight = getViewportWidth() - rect.right;
+    startBottom = getViewportHeight() - rect.bottom;
     isWidgetDragging = true;
     hasWidgetDragged = false;
     return true;
@@ -2591,8 +2623,8 @@ function onDragMove(clientX: number, clientY: number): void {
   if (Math.hypot(dx, dy) > 4) {
     hasWidgetDragged = true;
     widget.style.transition = "none";
-    const maxRight = Math.max(0, window.innerWidth - widget.offsetWidth - 4);
-    const maxBottom = Math.max(0, window.innerHeight - widget.offsetHeight - 4);
+    const maxRight = Math.max(0, getViewportWidth() - widget.offsetWidth - 4);
+    const maxBottom = Math.max(0, getViewportHeight() - widget.offsetHeight - 4);
     const newRight = clampWidgetCoord(startRight - dx, maxRight);
     const newBottom = clampWidgetCoord(startBottom - dy, maxBottom);
     widget.style.setProperty("right", `${newRight}px`, "important");
@@ -2704,6 +2736,7 @@ async function requestBestMoves(preparsedFen: string | null = null): Promise<voi
 
   if (isOpponentTurn && isOnlyMyTurnEnabled) {
     if (!isPremovesEnabled) {
+      stopBackgroundAnalysis();
       clearOverlay();
       lastRenderedState = null;
       if (output) output.innerText = t("oppTurnWait");
@@ -2847,7 +2880,7 @@ async function requestBestMoves(preparsedFen: string | null = null): Promise<voi
           return;
         }
         const bScore = branchRes?.moves?.[0]?.score;
-        if (!branchRes || branchRes.cancelled) {
+        if (!branchRes || branchRes.cancelled || branchRes.failed) {
           if (branchRes && branchRes.timedOut && getFenPositionKey(lastAnalyzedFEN) === fenKey) {
             lastAnalyzedFEN = "";
           }
@@ -2928,12 +2961,17 @@ async function requestBestMoves(preparsedFen: string | null = null): Promise<voi
     ? 5
     : arrowModeToMultiPV(getEffectiveArrowMode());
 
+  const tablebaseTimeoutMs = amateurModeEnabled
+    ? Math.min(700, Math.max(250, Math.round(baseLegitDelay * 0.6)))
+    : (speedMode === "bullet" ? 180 : (speedMode === "blitz" ? 450 : 800));
+
   const searchStartedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
   const res = await requestMovesFromBackground(fen, {
     ...cfg,
     multiPV: targetMultiPV,
     useGameHistory: true,
-    preferCaroKann: Boolean(amateurModeEnabled && !isOpponentTurn)
+    preferCaroKann: Boolean(amateurModeEnabled && !isOpponentTurn),
+    tablebaseTimeoutMs
   });
 
   if (reqId !== currentRequestId || !isAutoHintEnabled) return;
@@ -2957,6 +2995,11 @@ async function requestBestMoves(preparsedFen: string | null = null): Promise<voi
 
     const liveBoard = getBoardElement();
     if (liveBoard) {
+      if (isBoardAnimating(liveBoard)) {
+        lastAnalyzedFEN = "";
+        requestBestMoves();
+        return;
+      }
       const liveFEN = parseBoardToFEN(liveBoard);
       if (liveFEN && getFenPositionKey(liveFEN) !== fenKey) {
         lastAnalyzedFEN = "";
@@ -3033,11 +3076,17 @@ function onAnalysisReceived(res: AnalysisResponse | null, fen: string, isOpponen
   const output = document.getElementById("chess-assistant-output");
   if (!board) return;
 
+  if (isBoardAnimating(board)) {
+    if (getFenPositionKey(lastAnalyzedFEN) === fenKey) lastAnalyzedFEN = "";
+    requestBestMoves();
+    return;
+  }
+
   const currentFEN = parseBoardToFEN(board);
   const currentKey = getFenPositionKey(currentFEN);
-  if (fenKey && currentKey && fenKey !== currentKey) {
+  if (fenKey && (!currentKey || fenKey !== currentKey)) {
     console.log("[Chess Assistant] Устаревший расчёт проигнорирован.");
-    if (currentKey !== getFenPositionKey(lastAnalyzedFEN) && !isInteractingWithBoard(board)) {
+    if (currentKey && currentKey !== getFenPositionKey(lastAnalyzedFEN) && !isInteractingWithBoard(board)) {
       requestBestMoves();
     }
     return;
@@ -3048,7 +3097,7 @@ function onAnalysisReceived(res: AnalysisResponse | null, fen: string, isOpponen
   const myColor = isFlipped ? "b" : "w";
 
   if (isOpponentTurn) {
-    const liveTurn = detectTurn(board);
+    const liveTurn = detectTurn(board, currentFEN ? currentFEN.split(/\s+/)[0] : "");
     if (liveTurn === myColor) {
       lastAnalyzedFEN = "";
       requestBestMoves();
@@ -3140,6 +3189,9 @@ function setupBoardObserver(): void {
       boardObserver.disconnect();
     }
     ++currentRequestId;
+    if (!isAutoHintEnabled) {
+      stopBackgroundAnalysis();
+    }
     clearTimeout(followUpCheckTimer ?? undefined);
     clearTimeout(debounceTimer ?? undefined);
     lastAnalyzedFEN = "";
@@ -3165,6 +3217,7 @@ function setupBoardObserver(): void {
           updateEvalBar(lastEvalState.score, lastEvalState.activeTurn);
         }
         if (isAutoHintEnabled) requestBestMoves();
+        else stopBackgroundAnalysis();
         return;
       }
       lastBoardFlipped = nowFlipped;
@@ -3652,6 +3705,7 @@ function createWidget() {
       const targetPV = amateurModeEnabled ? 5 : arrowModeToMultiPV(arrowMode);
       sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: targetPV }).catch(() => {});
       lastAnalyzedFEN = "";
+      if (!isAutoHintEnabled) stopBackgroundAnalysis();
       requestBestMoves();
     });
   });
@@ -3673,6 +3727,7 @@ function createWidget() {
         clearOverlay();
         lastRenderedState = null;
         lastAnalyzedFEN = "";
+        if (!isAutoHintEnabled) stopBackgroundAnalysis();
         requestBestMoves();
       }
     });
@@ -3709,6 +3764,7 @@ function createWidget() {
       clearOverlay();
       lastRenderedState = null;
       lastAnalyzedFEN = "";
+      if (!isAutoHintEnabled) stopBackgroundAnalysis();
       requestBestMoves();
     });
   });
@@ -3768,6 +3824,7 @@ function createWidget() {
           clearOverlay();
           lastRenderedState = null;
           lastAnalyzedFEN = "";
+          if (!isAutoHintEnabled) stopBackgroundAnalysis();
           requestBestMoves();
         }
       }
@@ -3799,6 +3856,9 @@ function createWidget() {
     const board = getBoardElement();
     const out = document.getElementById("chess-assistant-output");
     ++currentRequestId;
+    if (!isAutoHintEnabled) {
+      stopBackgroundAnalysis();
+    }
     clearTimeout(followUpCheckTimer ?? undefined);
     clearOverlay();
     lastRenderedState = null;
@@ -3807,16 +3867,19 @@ function createWidget() {
     resetGameTracking();
 
     if (!isAutoHintEnabled) {
+      stopBackgroundAnalysis();
       if (out) out.innerText = t("hintsDisabledMsg");
       return;
     }
 
     if (!board) {
+      stopBackgroundAnalysis();
       if (out) out.innerText = t("boardNotFoundWarn");
       return;
     }
 
     if (isInteractingWithBoard(board)) {
+      stopBackgroundAnalysis();
       if (out) out.innerText = t("readyMsg");
       return;
     }
@@ -3825,6 +3888,7 @@ function createWidget() {
     if (!isBoardAnimating(board)) {
       initialFen = parseBoardToFEN(board);
       if (!initialFen) {
+        stopBackgroundAnalysis();
         if (out) out.innerText = t("boardNotFoundWarn");
         return;
       }
@@ -3840,6 +3904,9 @@ function createWidget() {
     updateToggleHintsUI();
     const out = document.getElementById("chess-assistant-output");
     ++currentRequestId;
+    if (!isAutoHintEnabled) {
+      stopBackgroundAnalysis();
+    }
     clearTimeout(followUpCheckTimer ?? undefined);
     if (!isAutoHintEnabled) {
       clearTimeout(debounceTimer ?? undefined);
@@ -3895,6 +3962,7 @@ function createWidget() {
       clearOverlay();
       lastRenderedState = null;
       lastAnalyzedFEN = "";
+      if (!isAutoHintEnabled) stopBackgroundAnalysis();
       requestBestMoves();
     });
   }
@@ -3909,6 +3977,7 @@ function createWidget() {
       clearTimeout(followUpCheckTimer ?? undefined);
       lastAnalyzedFEN = "";
       if (!isPremovesEnabled) {
+        stopBackgroundAnalysis();
         clearOverlay();
         lastRenderedState = null;
         const out = document.getElementById("chess-assistant-output");

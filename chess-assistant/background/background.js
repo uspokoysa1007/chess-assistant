@@ -518,7 +518,7 @@
         }
     }
     const TABLEBASE_API_URL = "https://tablebase.lichess.ovh/standard";
-    const TABLEBASE_TIMEOUT_MS = 100;
+    const TABLEBASE_DEFAULT_TIMEOUT_MS = 450;
     const TABLEBASE_CACHE_LIMIT = 256;
     const tablebaseCache = new Map();
     let tablebaseSeq = 0;
@@ -579,7 +579,7 @@
                 return { type: "cp", value: 0 };
         }
     }
-    async function lookupTablebase(fen, maxMoves) {
+    async function lookupTablebase(fen, maxMoves, timeoutMs = TABLEBASE_DEFAULT_TIMEOUT_MS) {
         if (typeof fetch !== "function")
             return null;
         const cacheKey = getTablebaseCacheKey(fen);
@@ -587,8 +587,9 @@
         if (cached) {
             return cached.slice(0, Math.max(1, maxMoves));
         }
+        const effectiveTimeout = Math.max(120, Math.min(2000, Math.round(timeoutMs || TABLEBASE_DEFAULT_TIMEOUT_MS)));
         const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const timeoutId = controller ? setTimeout(() => controller.abort(), TABLEBASE_TIMEOUT_MS) : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
         try {
             const url = `${TABLEBASE_API_URL}?fen=${encodeURIComponent(fen.trim())}`;
             const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
@@ -674,7 +675,7 @@
                 return;
             }
             if (!options.skipBook && canProbeTablebase(fen)) {
-                const tbMoves = await lookupTablebase(fen, requestedPV);
+                const tbMoves = await lookupTablebase(fen, requestedPV, options.tablebaseTimeoutMs);
                 if (reqSeq !== tablebaseSeq) {
                     resolve({ ...CANCELLED_SEARCH_RESULT });
                     return;
@@ -739,7 +740,8 @@
                 noTimeout: Boolean(req.noTimeout),
                 multiPV: req.multiPV,
                 preferCaroKann: Boolean(req.preferCaroKann),
-                skipBook: Boolean(req.skipBook)
+                skipBook: Boolean(req.skipBook),
+                tablebaseTimeoutMs: req.tablebaseTimeoutMs
             }).then((res) => {
                 try {
                     sendResponse(res);

@@ -50,7 +50,7 @@ const manifest = {
   manifest_version: 3,
   name: 'Шахматный Помощник (Mobile)',
   version: buildVersion,
-  description: 'Мобильный шахматный плагин со Stockfish 19 WASM Lite',
+  description: 'Мобильный шахматный плагин со Stockfish 19 WASM Lite • ChessCom is bloat',
   permissions: ['activeTab'],
   action: {
     default_icon: 'icons/pawn.svg',
@@ -72,12 +72,6 @@ const manifest = {
   background: {
     scripts: ['background/opening-book.js', 'background/background.js']
   },
-  web_accessible_resources: [
-    {
-      resources: ['background/book.bin'],
-      matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*']
-    }
-  ],
   content_scripts: [
     {
       matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*'],
@@ -122,36 +116,36 @@ const mobileCssOverrides = `
   touch-action: none !important;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 4px 16px rgba(0, 0, 0, 0.85) !important;
 }
-.widget-drag-handle {
+#chess-assistant-widget .widget-drag-handle {
   width: 44px !important;
   height: 5px !important;
   background: rgba(255, 255, 255, 0.28) !important;
   border-radius: 3px !important;
   margin: 0 auto 6px auto !important;
 }
-.widget-drag-handle:active {
+#chess-assistant-widget .widget-drag-handle:active {
   background: rgba(255, 255, 255, 0.6) !important;
 }
-.widget-corner-grip {
+#chess-assistant-widget .widget-corner-grip {
   width: 26px !important;
   height: 26px !important;
   opacity: 0.6 !important;
 }
-.widget-header,
-.settings-panel-header {
+#chess-assistant-widget .widget-header,
+#chess-assistant-widget .settings-panel-header {
   cursor: grab !important;
   touch-action: none !important;
 }
-.widget-header:active,
-.settings-panel-header:active {
+#chess-assistant-widget .widget-header:active,
+#chess-assistant-widget .settings-panel-header:active {
   cursor: grabbing !important;
 }
-.speed-modes-grid {
+#chess-assistant-widget .speed-modes-grid {
   grid-template-columns: repeat(3, 1fr) !important;
 }
 #chess-assistant-widget .chess-row button,
-.btn-speed-pill,
-.btn-style-pill {
+#chess-assistant-widget .btn-speed-pill,
+#chess-assistant-widget .btn-style-pill {
   min-height: 36px !important;
   display: flex !important;
   align-items: center !important;
@@ -160,7 +154,7 @@ const mobileCssOverrides = `
   touch-action: manipulation !important;
   box-sizing: border-box !important;
 }
-.btn-speed-pill {
+#chess-assistant-widget .btn-speed-pill {
   font-size: 9.5px !important;
   padding: 4px 3px !important;
   white-space: normal !important;
@@ -168,14 +162,14 @@ const mobileCssOverrides = `
   overflow: visible !important;
   text-overflow: clip !important;
 }
-.btn-legit-pill {
+#chess-assistant-widget .btn-legit-pill {
   justify-content: space-between !important;
   padding: 6px 10px !important;
   gap: 8px !important;
 }
-.btn-settings,
-.btn-minimize,
-.btn-panel-close {
+#chess-assistant-widget .btn-settings,
+#chess-assistant-widget .btn-minimize,
+#chess-assistant-widget .btn-panel-close {
   min-width: 28px !important;
   min-height: 28px !important;
   display: inline-flex !important;
@@ -183,12 +177,12 @@ const mobileCssOverrides = `
   justify-content: center !important;
   flex: none !important;
 }
-.chess-toggle-label {
+#chess-assistant-widget .chess-toggle-label {
   padding: 5px 0 !important;
   font-size: 11.5px !important;
   touch-action: manipulation !important;
 }
-.chess-toggle-label input[type="checkbox"] {
+#chess-assistant-widget .chess-toggle-label input[type="checkbox"] {
   width: 17px !important;
   height: 17px !important;
 }
@@ -214,8 +208,7 @@ function minifyCss(css) {
 }
 
 let css = fs.readFileSync(path.join(SRC_DIR, 'content', 'overlay.css'), 'utf8');
-css = css.replace(/-webkit-backdrop-filter:\s*blur\([^)]*\);?/gi, '');
-css = css.replace(/backdrop-filter:\s*blur\([^)]*\);?/gi, '');
+css = css.replace(/(?:-webkit-)?backdrop-filter\s*:[^;{}]+;?/gi, '');
 css = minifyCss(css + '\n' + mobileCssOverrides);
 fs.writeFileSync(path.join(PHONE_DIR, 'content', 'overlay.css'), css, 'utf8');
 

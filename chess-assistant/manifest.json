@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Шахматный Помощник",
   "version": "3.0",
-  "description": "Шахматный плагин со Stockfish 19 для Chess.com и Lichess",
+  "description": "Шахматный плагин со Stockfish 19 для Chess.com и Lichess • ChessCom is bloat",
   "permissions": [
     "activeTab"
   ],
@@ -29,18 +29,6 @@
       "background/background.js"
     ]
   },
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "background/book.bin"
-      ],
-      "matches": [
-        "*://*.chess.com/*",
-        "*://lichess.org/*",
-        "*://*.lichess.org/*"
-      ]
-    }
-  ],
   "content_scripts": [
     {
       "matches": [

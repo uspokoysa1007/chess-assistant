@@ -257,6 +257,7 @@
         console.warn("📖 [OpeningBook] Книга не загружена, используется только Stockfish:", msg);
         bookView = null;
         totalEntries = 0;
+        initPromise = null;
         return false;
       });
 

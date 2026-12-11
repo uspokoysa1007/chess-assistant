@@ -78,12 +78,7 @@ manifest.content_scripts = [
 manifest.background = {
   scripts: ['background/opening-book.js', 'background/background.js']
 };
-manifest.web_accessible_resources = [
-  {
-    resources: ['background/book.bin'],
-    matches: ['*://*.chess.com/*', '*://lichess.org/*', '*://*.lichess.org/*']
-  }
-];
+delete manifest.web_accessible_resources;
 
 fs.writeFileSync(path.join(DIST_DIR, 'manifest.json'), escapeAndMinifyJson(manifest), 'utf8');
 console.log('✅ manifest.json сохранен в dist/');
