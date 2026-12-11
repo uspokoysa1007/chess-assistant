@@ -2769,7 +2769,7 @@ async function requestBestMoves(preparsedFen: string | null = null): Promise<voi
     });
 
     if (reqId !== currentRequestId || !isAutoHintEnabled || !isPremovesEnabled || !isOnlyMyTurnEnabled) return;
-    if (!oppRes || oppRes.cancelled) {
+    if (!oppRes || oppRes.cancelled || oppRes.failed) {
       if (getFenPositionKey(lastAnalyzedFEN) === fenKey) lastAnalyzedFEN = "";
       if (output) output.innerText = t("oppTurnWait");
       return;
@@ -3059,9 +3059,9 @@ function formatMovesLog(moves: MoveCandidate[], activeTurn: ChessColor, isFlippe
 function onAnalysisReceived(res: AnalysisResponse | null, fen: string, isOpponentTurn: boolean, reqId?: number): void {
   if (reqId !== undefined && reqId !== currentRequestId) return;
   const fenKey = getFenPositionKey(fen);
-  if (!res || res.cancelled) {
+  if (!res || res.cancelled || res.failed) {
     if (getFenPositionKey(lastAnalyzedFEN) === fenKey) lastAnalyzedFEN = "";
-    if (res && res.timedOut) {
+    if (res && (res.timedOut || res.failed)) {
       const output = document.getElementById("chess-assistant-output");
       if (output && isAutoHintEnabled) output.innerText = t("readyMsg");
     }
