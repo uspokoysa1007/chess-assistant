@@ -262,7 +262,7 @@ strong {
 /* ---------------- Hero ---------------- */
 .hero {
   position: relative;
-  padding-top: 96px;
+  padding-top: 48px;
   overflow: hidden;
 }
 
@@ -290,14 +290,16 @@ strong {
 .announce {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
   color: var(--fg-2);
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   border-radius: 999px;
-  padding: 6px 14px 6px 10px;
-  margin-bottom: 32px;
+  padding: 6px 14px;
+  margin-bottom: 20px;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -330,7 +332,7 @@ strong {
 }
 
 .hero-subtitle {
-  margin-top: 24px;
+  margin-top: 16px;
   font-size: clamp(1rem, 2vw, 1.25rem);
   color: var(--fg-2);
   max-width: 620px;
@@ -342,7 +344,7 @@ strong {
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
-  margin-top: 40px;
+  margin-top: 28px;
 }
 
 .hero-meta {
@@ -1174,7 +1176,7 @@ strong {
   .hide-sm { display: none; }
   .header-inner { gap: 12px; }
   .logo-version { display: none; }
-  .hero { padding-top: 64px; }
+  .hero { padding-top: 36px; }
   .hero-cta { flex-direction: column; width: 100%; }
   .hero-cta .btn { width: 100%; }
   .preview-wrap { margin-top: 56px; }
