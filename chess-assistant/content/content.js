@@ -285,13 +285,17 @@
         ? "multi1"
         : ((rawArrowMode === "multi1" || rawArrowMode === "multi3" || rawArrowMode === "multi5") ? rawArrowMode : "multi3");
     const rawLegitArrowMode = safeGetStorage("chess_legit_arrow_mode");
-    let legitArrowMode = (rawLegitArrowMode === "multi1" || rawLegitArrowMode === "multi3" || rawLegitArrowMode === "multi5")
-        ? rawLegitArrowMode
-        : "multi1";
+    let legitArrowMode = IS_MOBILE_BUILD
+        ? "multi1"
+        : ((rawLegitArrowMode === "multi1" || rawLegitArrowMode === "multi3" || rawLegitArrowMode === "multi5")
+            ? rawLegitArrowMode
+            : "multi1");
     function getEffectiveArrowMode() {
+        if (IS_MOBILE_BUILD)
+            return "multi1";
         if (amateurModeEnabled)
             return legitArrowMode;
-        return IS_MOBILE_BUILD ? "multi1" : arrowMode;
+        return arrowMode;
     }
     function arrowModeToMultiPV(mode) {
         if (mode === "multi5")
@@ -447,7 +451,9 @@
         baseFen: "",
         currentFen: "",
         moves: [],
-        lastPosKey: ""
+        lastPosKey: "",
+        posCounts: {},
+        hasRepeatedPosition: false
     };
     function countGridPieces(grid) {
         let count = 0;
@@ -459,7 +465,7 @@
         }
         return count;
     }
-    function resetGameTracking() {
+    function resetGameTracking(preserveHistory = false) {
         gameTracking = {
             whiteKingMoved: false,
             blackKingMoved: false,
@@ -471,12 +477,16 @@
         lastPlyCount = 0;
         lastPieceCount = 0;
         lastTrackedUrl = typeof location !== "undefined" ? location.href : "";
-        reversibleHistory = {
-            baseFen: "",
-            currentFen: "",
-            moves: [],
-            lastPosKey: ""
-        };
+        if (!preserveHistory) {
+            reversibleHistory = {
+                baseFen: "",
+                currentFen: "",
+                moves: [],
+                lastPosKey: "",
+                posCounts: {},
+                hasRepeatedPosition: false
+            };
+        }
     }
     function isElementVisible(el) {
         if (!el)
@@ -512,6 +522,15 @@
             const b = parseInt(m[3], 10);
             if (r >= 200 && g <= 115 && b <= 115)
                 return true;
+            // Пользовательские цветные пометки ПКМ на Chess.com (оранжевая / зелёная / синяя с opacity ~0.8)
+            const opacity = parseFloat((hl.style && hl.style.opacity) || "");
+            if (!Number.isNaN(opacity) && opacity >= 0.75) {
+                const isRightClickOrange = Math.abs(r - 255) <= 15 && Math.abs(g - 170) <= 20 && b <= 20;
+                const isRightClickGreen = Math.abs(r - 172) <= 20 && Math.abs(g - 206) <= 20 && Math.abs(b - 89) <= 20;
+                const isRightClickBlue = Math.abs(r - 82) <= 20 && Math.abs(g - 176) <= 20 && Math.abs(b - 220) <= 20;
+                if (isRightClickOrange || isRightClickGreen || isRightClickBlue)
+                    return true;
+            }
         }
         return false;
     }
@@ -536,12 +555,12 @@
         ".move-text-component"
     ];
     const LICHESS_MOVE_SELECTORS = [
-        "l4x kwdb",
-        "rm6 kwdb",
-        "l4x m2",
-        ".analyse__moves move:not(interrupt move):not(variation move)",
-        ".tview2 move:not(interrupt move):not(variation move)",
-        ".moves move:not(variation move)"
+        "l4x kwdb:not(.empty)",
+        "rm6 kwdb:not(.empty)",
+        "l4x m2:not(.empty)",
+        ".analyse__moves move:not(.empty):not(interrupt move):not(variation move)",
+        ".tview2 move:not(.empty):not(interrupt move):not(variation move)",
+        ".moves move:not(.empty):not(variation move)"
     ];
     const Adapters = {
         chesscom: {
@@ -584,8 +603,10 @@
                         const hlClasses = Array.from(hl.classList);
                         const sqClass = hlClasses.find((c) => /^square-[1-8]{2}$/.test(c));
                         if (sqClass) {
-                            const piece = board.querySelector(`.piece.${sqClass}:not(.dragging):not(.ghost):not(.element-pool)`) ||
-                                board.querySelector(`.piece.${sqClass}:not(.ghost):not(.element-pool)`);
+                            const piece = Array.from(board.querySelectorAll(`.piece.${sqClass}:not(.dragging):not(.ghost):not(.element-pool)`))
+                                .find((p) => isElementVisible(p) && !p.closest(".element-pool")) ||
+                                Array.from(board.querySelectorAll(`.piece.${sqClass}:not(.ghost):not(.element-pool)`))
+                                    .find((p) => isElementVisible(p) && !p.closest(".element-pool"));
                             if (piece) {
                                 const pieceClasses = Array.from(piece.classList);
                                 const typeClass = pieceClasses.find((c) => /^[wb][pnbrqk]$/.test(c));
@@ -662,7 +683,7 @@
                 // 3. Список ходов по приоритету селекторов
                 if (moveNodes.length > 0) {
                     // При просмотре начальной позиции (ход 0) нет выделенного хода и нет подсветок — ходят белые
-                    if (selectedIdx === -1 && getChesscomLastMoveHighlights(board).length === 0) {
+                    if (isAtZeroPly) {
                         return "w";
                     }
                     return this.detectTurnFromMoveList(moveNodes, selectedIdx);
@@ -679,7 +700,7 @@
                 const pieceCount = countGridPieces(grid);
                 const currentUrl = typeof location !== "undefined" ? location.href : "";
                 const urlChanged = Boolean(currentUrl && lastTrackedUrl && currentUrl !== lastTrackedUrl);
-                const piecesIncreased = lastPieceCount > 0 && pieceCount > lastPieceCount;
+                const piecesIncreased = lastPieceCount > 0 && pieceCount > lastPieceCount && (activePlyCount === 0 || activePlyCount <= lastPlyCount);
                 if (isAtInitialZeroPly || activePlyCount < lastPlyCount || isViewingPast || urlChanged || piecesIncreased) {
                     resetGameTracking();
                 }
@@ -734,20 +755,37 @@
                         else
                             gameTracking.blackKingMoved = true;
                     }
-                    const isRook = html.includes('figurine="R"') || html.includes("rook") || /^(R|Л)/i.test(text);
+                    const isRook = html.includes('figurine="R"') || html.includes("rook") || /^(R|Л)/.test(text);
                     if (isRook) {
                         if (isWhite) {
-                            if (/^(R|Л)?a[a-hx]/i.test(text) || text.includes("a1"))
+                            if (/^(?:R|Л)?a1?x?[a-h][1-8]/.test(text) || /^(?:R|Л)?1x?a[1-8]/.test(text) || text.includes("a1")) {
                                 gameTracking.whiteRookA1Moved = true;
-                            if (/^(R|Л)?h[a-hx]/i.test(text) || text.includes("h1"))
+                            }
+                            if (/^(?:R|Л)?h1?x?[a-h][1-8]/.test(text) || /^(?:R|Л)?1x?h[1-8]/.test(text) || text.includes("h1")) {
                                 gameTracking.whiteRookH1Moved = true;
+                            }
                         }
                         else {
-                            if (/^(R|Л)?a[a-hx]/i.test(text) || text.includes("a8"))
+                            if (/^(?:R|Л)?a8?x?[a-h][1-8]/.test(text) || /^(?:R|Л)?8x?a[1-8]/.test(text) || text.includes("a8")) {
                                 gameTracking.blackRookA8Moved = true;
-                            if (/^(R|Л)?h[a-hx]/i.test(text) || text.includes("h8"))
+                            }
+                            if (/^(?:R|Л)?h8?x?[a-h][1-8]/.test(text) || /^(?:R|Л)?8x?h[1-8]/.test(text) || text.includes("h8")) {
                                 gameTracking.blackRookH8Moved = true;
+                            }
                         }
+                    }
+                    // Если соперник взял нашу ладью на её угловой клетке — право рокировки в эту сторону утрачено навсегда
+                    if (!isWhite) {
+                        if (text.includes("a1"))
+                            gameTracking.whiteRookA1Moved = true;
+                        if (text.includes("h1"))
+                            gameTracking.whiteRookH1Moved = true;
+                    }
+                    else {
+                        if (text.includes("a8"))
+                            gameTracking.blackRookA8Moved = true;
+                        if (text.includes("h8"))
+                            gameTracking.blackRookH8Moved = true;
                     }
                 });
                 let rights = "";
@@ -779,20 +817,24 @@
                             }
                         }
                     });
-                    if (sqs.length === 2) {
+                    if (sqs.length >= 2) {
                         const colLetters = ["a", "b", "c", "d", "e", "f", "g", "h"];
+                        const epCandidates = [];
                         for (const s of sqs) {
                             const p = grid[s.row][s.col];
                             if (p === "wp" && s.row === 3 && activeTurn === "b" && grid[2][s.col] === null && grid[1][s.col] === null) {
                                 const fromSq = sqs.find((o) => o !== s && o.col === s.col && o.row === 1);
                                 if (fromSq)
-                                    enPassant = `${colLetters[s.col]}3`;
+                                    epCandidates.push(`${colLetters[s.col]}3`);
                             }
                             else if (p === "bp" && s.row === 4 && activeTurn === "w" && grid[5][s.col] === null && grid[6][s.col] === null) {
                                 const fromSq = sqs.find((o) => o !== s && o.col === s.col && o.row === 6);
                                 if (fromSq)
-                                    enPassant = `${colLetters[s.col]}6`;
+                                    epCandidates.push(`${colLetters[s.col]}6`);
                             }
+                        }
+                        if (epCandidates.length === 1) {
+                            enPassant = epCandidates[0];
                         }
                     }
                 }
@@ -972,7 +1014,7 @@
                     return hlTurn;
                 // 3. Список ходов (учитываем активный полуход и сдвиг при ходе чёрных)
                 if (moves.length > 0) {
-                    if (activeIdx === -1 && board && queryVisibleElements(board, "square.last-move:not(.current-premove)").length === 0) {
+                    if (isAtZeroPly) {
                         return "w";
                     }
                     return this.detectTurnFromMoveList(moves, activeIdx);
@@ -989,7 +1031,7 @@
                 const pieceCount = countGridPieces(grid);
                 const currentUrl = typeof location !== "undefined" ? location.href : "";
                 const urlChanged = Boolean(currentUrl && lastTrackedUrl && currentUrl !== lastTrackedUrl);
-                const piecesIncreased = lastPieceCount > 0 && pieceCount > lastPieceCount;
+                const piecesIncreased = lastPieceCount > 0 && pieceCount > lastPieceCount && (activePlyCount === 0 || activePlyCount <= lastPlyCount);
                 if (isAtInitialZeroPly || activePlyCount < lastPlyCount || isViewingPast || urlChanged || piecesIncreased) {
                     resetGameTracking();
                 }
@@ -1036,17 +1078,33 @@
                     }
                     if (/^R/.test(text)) {
                         if (isWhite) {
-                            if (/^Ra[a-hx]/i.test(text) || text.includes("a1"))
+                            if (/^Ra1?x?[a-h][1-8]/.test(text) || /^R1x?a[1-8]/.test(text) || text.includes("a1")) {
                                 gameTracking.whiteRookA1Moved = true;
-                            if (/^Rh[a-hx]/i.test(text) || text.includes("h1"))
+                            }
+                            if (/^Rh1?x?[a-h][1-8]/.test(text) || /^R1x?h[1-8]/.test(text) || text.includes("h1")) {
                                 gameTracking.whiteRookH1Moved = true;
+                            }
                         }
                         else {
-                            if (/^Ra[a-hx]/i.test(text) || text.includes("a8"))
+                            if (/^Ra8?x?[a-h][1-8]/.test(text) || /^R8x?a[1-8]/.test(text) || text.includes("a8")) {
                                 gameTracking.blackRookA8Moved = true;
-                            if (/^Rh[a-hx]/i.test(text) || text.includes("h8"))
+                            }
+                            if (/^Rh8?x?[a-h][1-8]/.test(text) || /^R8x?h[1-8]/.test(text) || text.includes("h8")) {
                                 gameTracking.blackRookH8Moved = true;
+                            }
                         }
+                    }
+                    if (!isWhite) {
+                        if (text.includes("a1"))
+                            gameTracking.whiteRookA1Moved = true;
+                        if (text.includes("h1"))
+                            gameTracking.whiteRookH1Moved = true;
+                    }
+                    else {
+                        if (text.includes("a8"))
+                            gameTracking.blackRookA8Moved = true;
+                        if (text.includes("h8"))
+                            gameTracking.blackRookH8Moved = true;
                     }
                 });
                 let rights = "";
@@ -1742,7 +1800,9 @@
                 baseFen: initFen,
                 currentFen: initFen,
                 moves: [],
-                lastPosKey: posKey
+                lastPosKey: posKey,
+                posCounts: { [posKey]: 1 },
+                hasRepeatedPosition: false
             };
             return 0;
         }
@@ -1751,6 +1811,11 @@
             reversibleHistory.moves.push(step.uci);
             reversibleHistory.currentFen = step.nextSimFen;
             reversibleHistory.lastPosKey = posKey;
+            const nextCount = (reversibleHistory.posCounts[posKey] || 0) + 1;
+            reversibleHistory.posCounts[posKey] = nextCount;
+            if (nextCount >= 2) {
+                reversibleHistory.hasRepeatedPosition = true;
+            }
             return reversibleHistory.moves.length;
         }
         const resetFen = `${posKey} 0 ${fullMove}`;
@@ -1758,7 +1823,9 @@
             baseFen: resetFen,
             currentFen: resetFen,
             moves: [],
-            lastPosKey: posKey
+            lastPosKey: posKey,
+            posCounts: { [posKey]: 1 },
+            hasRepeatedPosition: false
         };
         return 0;
     }
@@ -1866,6 +1933,7 @@
                 multiPV: cfg.multiPV || defaultPV,
                 preferCaroKann: Boolean(cfg.preferCaroKann),
                 skipBook: Boolean(cfg.skipBook),
+                skipTablebase: Boolean(cfg.skipTablebase || (useHistory && reversibleHistory.hasRepeatedPosition)),
                 tablebaseTimeoutMs: cfg.tablebaseTimeoutMs
             };
             const finish = (res, hadError = false) => {
@@ -2425,13 +2493,19 @@
         const minVal = maxVal < 4 ? 0 : 4;
         return Math.max(minVal, Math.min(maxVal, value));
     }
-    function clampWidgetPosition() {
+    function clampWidgetPosition(persist = false) {
         const widget = document.getElementById("chess-assistant-widget");
         if (!widget || !widget.offsetWidth || !widget.offsetHeight)
             return;
         const rect = widget.getBoundingClientRect();
         const vw = getViewportWidth();
         const vh = getViewportHeight();
+        const hasSavedPos = Boolean(safeGetStorage("chess_widget_pos_r") && safeGetStorage("chess_widget_pos_b"));
+        const fitsViewport = rect.left >= 4 && rect.top >= 4 && rect.right <= vw - 4 && rect.bottom <= vh - 4;
+        // Не перезаписываем CSS safe-area-inset инлайновыми координатами, если пользователь не двигал виджет и он помещается на экране
+        if (!hasSavedPos && fitsViewport && !widget.style.right && !widget.style.bottom) {
+            return;
+        }
         const maxRight = Math.max(0, vw - widget.offsetWidth - 4);
         const maxBottom = Math.max(0, vh - widget.offsetHeight - 4);
         let currentRight = parseFloat(widget.style.right);
@@ -2448,8 +2522,10 @@
         widget.style.setProperty("bottom", `${clampedBottom}px`, "important");
         widget.style.setProperty("left", "auto", "important");
         widget.style.setProperty("top", "auto", "important");
-        safeSetStorage("chess_widget_pos_r", widget.style.right);
-        safeSetStorage("chess_widget_pos_b", widget.style.bottom);
+        if (persist) {
+            safeSetStorage("chess_widget_pos_r", widget.style.right);
+            safeSetStorage("chess_widget_pos_b", widget.style.bottom);
+        }
     }
     function onDragStart(clientX, clientY, target) {
         const widget = document.getElementById("chess-assistant-widget");
@@ -2689,12 +2765,39 @@
                 : (bestOppScore.value || 0);
             const E_current = -oppCp;
             // Учитываем естественный дебютный перевес белых (~+0.3), чтобы премувы работали и при игре чёрными в равной позиции
-            const MIN_SAFE_PREMOVE_EVAL_CP = -85;
-            const MAX_PREMOVE_DROP_CP = 35;
+            const MIN_SAFE_PREMOVE_EVAL_CP = -50;
+            const MAX_PREMOVE_DROP_CP = 20;
             if (E_current < MIN_SAFE_PREMOVE_EVAL_CP) {
                 if (output)
                     output.innerText = t("oppTurnWait");
                 return;
+            }
+            // Предварительная проверка в текущей позиции: не ставим ли мы фигуру под бой, если соперник сыграет другой ход
+            const baseSim = new ChessSimulator(fen);
+            const candFromCoord = ChessSimulator.sqToCoord(candidatePremove.slice(0, 2));
+            const candToCoord = ChessSimulator.sqToCoord(candidatePremove.slice(2, 4));
+            if (!candFromCoord || !candToCoord) {
+                if (output)
+                    output.innerText = t("oppTurnWait");
+                return;
+            }
+            const basePiece = baseSim.getPiece(candFromCoord.r, candFromCoord.f);
+            if (!basePiece) {
+                if (output)
+                    output.innerText = t("oppTurnWait");
+                return;
+            }
+            const basePieceVal = getPieceValue(basePiece);
+            const isPawnDiagonalCapture = basePiece.toLowerCase() === "p" && candFromCoord.f !== candToCoord.f;
+            const baseOppColor = myColor === "w" ? "b" : "w";
+            if (!isPawnDiagonalCapture && baseSim.isAttacked(candToCoord.r, candToCoord.f, baseOppColor)) {
+                const baseTarget = baseSim.getPiece(candToCoord.r, candToCoord.f);
+                const isFriendlyBaseTarget = Boolean(baseTarget && baseSim.isPieceWhite(baseTarget) === (myColor === "w"));
+                if (!isFriendlyBaseTarget && (!baseTarget || basePieceVal > getPieceValue(baseTarget))) {
+                    if (output)
+                        output.innerText = t("oppTurnWait");
+                    return;
+                }
             }
             // 2. Двухэтапная проверка топ-ответов соперника
             const branchesToCheck = oppMoves.slice(0, premoveSearchProfile.multiPV);
@@ -2728,13 +2831,25 @@
                     break;
                 }
                 const oppColor = myColor === "w" ? "b" : "w";
-                if (targetPieceBeforeOurMove) {
-                    const ourVal = getPieceValue(ourPiece);
-                    const targetVal = getPieceValue(targetPieceBeforeOurMove);
-                    const isTargetProtectedByOpp = sim.isAttacked(toCoord.r, toCoord.f, oppColor);
-                    if (isTargetProtectedByOpp && ourVal > targetVal) {
-                        isPremoveSafe = false;
-                        break;
+                const isDestAttackedAfter = sim.isAttacked(toCoord.r, toCoord.f, oppColor);
+                if (isDestAttackedAfter) {
+                    const landedPiece = sim.getPiece(toCoord.r, toCoord.f) || ourPiece;
+                    const ourVal = getPieceValue(landedPiece);
+                    const isEpCapture = ourPiece.toLowerCase() === "p" && fromCoord.f !== toCoord.f && !targetPieceBeforeOurMove;
+                    const capturedVal = targetPieceBeforeOurMove
+                        ? getPieceValue(targetPieceBeforeOurMove)
+                        : (isEpCapture ? PIECE_VALS.p : 0);
+                    if (capturedVal > 0) {
+                        if (ourVal > capturedVal) {
+                            isPremoveSafe = false;
+                            break;
+                        }
+                    }
+                    else {
+                        if (ourVal >= 300 || !sim.isAttacked(toCoord.r, toCoord.f, myColor)) {
+                            isPremoveSafe = false;
+                            break;
+                        }
                     }
                 }
                 let E_branch = E_current;
@@ -2762,7 +2877,7 @@
                     }
                     const bScore = branchRes?.moves?.[0]?.score;
                     if (!branchRes || branchRes.cancelled || branchRes.failed) {
-                        if (branchRes && branchRes.timedOut && getFenPositionKey(lastAnalyzedFEN) === fenKey) {
+                        if (branchRes && (branchRes.timedOut || branchRes.failed) && getFenPositionKey(lastAnalyzedFEN) === fenKey) {
                             lastAnalyzedFEN = "";
                         }
                         isPremoveSafe = false;
@@ -2800,6 +2915,13 @@
                 lastRenderedState = null;
                 if (output)
                     output.innerText = t("oppTurnWait");
+                return;
+            }
+            if (isPositionOutdated(fen, myColor, reqId)) {
+                if (reqId === currentRequestId && isAutoHintEnabled) {
+                    lastAnalyzedFEN = "";
+                    requestBestMoves();
+                }
                 return;
             }
             // Все проверки пройдены: премув безопасен!
@@ -2958,6 +3080,9 @@
         const currentKey = getFenPositionKey(currentFEN);
         if (fenKey && (!currentKey || fenKey !== currentKey)) {
             console.log("[Chess Assistant] Устаревший расчёт проигнорирован.");
+            if (getFenPositionKey(lastAnalyzedFEN) === fenKey) {
+                lastAnalyzedFEN = "";
+            }
             if (currentKey && currentKey !== getFenPositionKey(lastAnalyzedFEN) && !isInteractingWithBoard(board)) {
                 requestBestMoves();
             }
@@ -3244,6 +3369,21 @@
           </div>
         </div>
       `;
+        const legitMultiPVSectionHtml = IS_MOBILE_BUILD
+            ? ""
+            : `
+        <!-- 5. MultiPV для Легит-режима (1 / 3 / 5) -->
+        <div class="setting-item" style="margin-top: 8px;">
+          <div class="setting-label-row">
+            <span>${t("legitMultiPVLabel")}</span>
+          </div>
+          <div class="style-buttons-row">
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi1' ? 'active' : ''}" data-legit-multipv="multi1" title="${t("legitMultiPV1Tip")}">MultiPV 1</button>
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi3' ? 'active' : ''}" data-legit-multipv="multi3" title="${t("legitMultiPV3Tip")}">MultiPV 3</button>
+            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi5' ? 'active' : ''}" data-legit-multipv="multi5" title="${t("legitMultiPV5Tip")}">MultiPV 5</button>
+          </div>
+        </div>
+      `;
         const speedButtonsHtml = IS_MOBILE_BUILD
             ? `
           <button type="button" class="btn-speed-pill ${!amateurModeEnabled && speedMode === 'bullet' ? 'active' : ''}" data-speed="bullet">${formatSpeedButtonLabel("bullet")}</button>
@@ -3347,17 +3487,7 @@
           </div>
         </div>
 
-        <!-- 5. MultiPV для Легит-режима (1 / 3 / 5) -->
-        <div class="setting-item" style="margin-top: 8px;">
-          <div class="setting-label-row">
-            <span>${t("legitMultiPVLabel")}</span>
-          </div>
-          <div class="style-buttons-row">
-            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi1' ? 'active' : ''}" data-legit-multipv="multi1" title="${t("legitMultiPV1Tip")}">MultiPV 1</button>
-            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi3' ? 'active' : ''}" data-legit-multipv="multi3" title="${t("legitMultiPV3Tip")}">MultiPV 3</button>
-            <button type="button" class="btn-style-pill ${legitArrowMode === 'multi5' ? 'active' : ''}" data-legit-multipv="multi5" title="${t("legitMultiPV5Tip")}">MultiPV 5</button>
-          </div>
-        </div>
+        ${legitMultiPVSectionHtml}
       </div>
 
       <!-- Мини-полоска преимущества внутри виджета -->
@@ -3551,14 +3681,14 @@
                     });
                 }
                 ++currentRequestId;
+                clearTimeout(debounceTimer ?? undefined);
                 clearTimeout(followUpCheckTimer ?? undefined);
                 clearOverlay();
                 lastRenderedState = null;
                 const targetPV = amateurModeEnabled ? 5 : arrowModeToMultiPV(arrowMode);
+                stopBackgroundAnalysis();
                 sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: targetPV }).catch(() => { });
                 lastAnalyzedFEN = "";
-                if (!isAutoHintEnabled)
-                    stopBackgroundAnalysis();
                 requestBestMoves();
             });
         });
@@ -3573,12 +3703,12 @@
                 });
                 if (amateurModeEnabled) {
                     ++currentRequestId;
+                    clearTimeout(debounceTimer ?? undefined);
                     clearTimeout(followUpCheckTimer ?? undefined);
                     clearOverlay();
                     lastRenderedState = null;
                     lastAnalyzedFEN = "";
-                    if (!isAutoHintEnabled)
-                        stopBackgroundAnalysis();
+                    stopBackgroundAnalysis();
                     requestBestMoves();
                 }
             });
@@ -3608,14 +3738,14 @@
                     widget.querySelectorAll("[data-speed]").forEach((b) => b.classList.remove("active"));
                 }
                 const targetPV = amateurModeEnabled ? 5 : arrowModeToMultiPV(getEffectiveArrowMode());
+                stopBackgroundAnalysis();
                 sendRuntimeMessage({ type: "SET_MULTIPV", multiPV: targetPV }).catch(() => { });
                 ++currentRequestId;
+                clearTimeout(debounceTimer ?? undefined);
                 clearTimeout(followUpCheckTimer ?? undefined);
                 clearOverlay();
                 lastRenderedState = null;
                 lastAnalyzedFEN = "";
-                if (!isAutoHintEnabled)
-                    stopBackgroundAnalysis();
                 requestBestMoves();
             });
         });
@@ -3663,12 +3793,12 @@
                         widget.querySelectorAll("[data-speed]").forEach((b) => b.classList.remove("active"));
                         btn.classList.add("active");
                         ++currentRequestId;
+                        clearTimeout(debounceTimer ?? undefined);
                         clearTimeout(followUpCheckTimer ?? undefined);
                         clearOverlay();
                         lastRenderedState = null;
                         lastAnalyzedFEN = "";
-                        if (!isAutoHintEnabled)
-                            stopBackgroundAnalysis();
+                        stopBackgroundAnalysis();
                         requestBestMoves();
                     }
                 }
@@ -3698,15 +3828,12 @@
             const board = getBoardElement();
             const out = document.getElementById("chess-assistant-output");
             ++currentRequestId;
-            if (!isAutoHintEnabled) {
-                stopBackgroundAnalysis();
-            }
             clearTimeout(followUpCheckTimer ?? undefined);
             clearOverlay();
             lastRenderedState = null;
             lastAnalyzedFEN = "";
             clearTimeout(debounceTimer ?? undefined);
-            resetGameTracking();
+            resetGameTracking(true);
             if (!isAutoHintEnabled) {
                 stopBackgroundAnalysis();
                 if (out)
@@ -3745,9 +3872,6 @@
             updateToggleHintsUI();
             const out = document.getElementById("chess-assistant-output");
             ++currentRequestId;
-            if (!isAutoHintEnabled) {
-                stopBackgroundAnalysis();
-            }
             clearTimeout(followUpCheckTimer ?? undefined);
             if (!isAutoHintEnabled) {
                 clearTimeout(debounceTimer ?? undefined);
@@ -3800,12 +3924,12 @@
                 isOnlyMyTurnEnabled = Boolean(target?.checked);
                 safeSetStorage("chess_only_my_turn", isOnlyMyTurnEnabled ? "true" : "false");
                 ++currentRequestId;
+                clearTimeout(debounceTimer ?? undefined);
                 clearTimeout(followUpCheckTimer ?? undefined);
                 clearOverlay();
                 lastRenderedState = null;
                 lastAnalyzedFEN = "";
-                if (!isAutoHintEnabled)
-                    stopBackgroundAnalysis();
+                stopBackgroundAnalysis();
                 requestBestMoves();
             });
         }
@@ -3816,6 +3940,7 @@
                 isPremovesEnabled = Boolean(target?.checked);
                 safeSetStorage("chess_premoves_enabled", isPremovesEnabled ? "true" : "false");
                 ++currentRequestId;
+                clearTimeout(debounceTimer ?? undefined);
                 clearTimeout(followUpCheckTimer ?? undefined);
                 lastAnalyzedFEN = "";
                 if (!isPremovesEnabled) {

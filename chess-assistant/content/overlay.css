@@ -90,7 +90,7 @@ chess-board,
   cursor: grabbing;
 }
 
-#chess-assistant-widget.minimized #chess-assistant-widget .widget-header {
+#chess-assistant-widget.minimized .widget-header {
   margin-bottom: 0;
 }
 
@@ -602,7 +602,7 @@ chess-board,
   background: rgba(255, 255, 255, 0.55);
 }
 
-#chess-assistant-widget.minimized #chess-assistant-widget .widget-drag-handle {
+#chess-assistant-widget.minimized .widget-drag-handle {
   display: none !important;
 }
 
@@ -655,6 +655,6 @@ chess-board,
   border-bottom-right-radius: 5px;
 }
 
-#chess-assistant-widget.minimized #chess-assistant-widget .widget-corner-grip {
+#chess-assistant-widget.minimized .widget-corner-grip {
   display: none !important;
 }

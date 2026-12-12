@@ -171,7 +171,7 @@
                             // Не сбрасываем активный слой, если на новой глубине пока прилетел только промежуточный bound без полного хода
                             if (!isBound || activeDepth === 0) {
                                 const activeValid = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
-                                const completedValid = completedCandidates.filter((c) => c && c.move).length;
+                                const completedValid = completedCandidates.filter((c) => c && c.move && !c.isBound).length;
                                 if (activeValid > 0 && (activeValid >= completedValid || completedValid === 0)) {
                                     completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
                                     completedDepth = activeDepth;
@@ -255,7 +255,7 @@
                                 }
                             }
                             const validCount = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
-                            const completedCount = completedCandidates.filter((c) => c && c.move).length;
+                            const completedCount = completedCandidates.filter((c) => c && c.move && !c.isBound).length;
                             if (!isBound && (validCount >= currentMultiPV || (validCount >= completedCount && idx + 1 >= currentMultiPV))) {
                                 completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
                                 completedDepth = activeDepth;
@@ -522,6 +522,16 @@
     const TABLEBASE_CACHE_LIMIT = 256;
     const tablebaseCache = new Map();
     let tablebaseSeq = 0;
+    let activeTablebaseController = null;
+    function abortActiveTablebase() {
+        if (activeTablebaseController) {
+            try {
+                activeTablebaseController.abort();
+            }
+            catch (_) { }
+            activeTablebaseController = null;
+        }
+    }
     function countFenPieces(fen) {
         if (typeof fen !== "string")
             return 32;
@@ -543,8 +553,11 @@
             return false;
         if (parts[2] && parts[2] !== "-")
             return false;
+        const halfMove = parseInt(parts[4] || "0", 10);
+        if (!Number.isNaN(halfMove) && halfMove >= 70)
+            return false;
         const pieces = countFenPieces(fen);
-        return pieces >= 2 && pieces <= 7;
+        return pieces >= 3 && pieces <= 7;
     }
     function getTablebaseCacheKey(fen) {
         return fen.trim().split(/\s+/).slice(0, 4).join(" ");
@@ -552,6 +565,19 @@
     function tablebaseMoveToScore(move) {
         if (move.checkmate) {
             return { type: "mate", value: 1 };
+        }
+        if (move.stalemate || move.insufficient_material) {
+            return { type: "cp", value: 0 };
+        }
+        // Для ничьих по правилу 50 ходов (blessed-loss / cursed-win) не показываем ложный мат из dtm
+        if (move.category === "blessed-loss" || move.category === "maybe-loss") {
+            return { type: "cp", value: 40 };
+        }
+        if (move.category === "draw") {
+            return { type: "cp", value: 0 };
+        }
+        if (move.category === "cursed-win" || move.category === "maybe-win") {
+            return { type: "cp", value: -40 };
         }
         if (typeof move.dtm === "number" && move.dtm !== 0) {
             // dtm в ответе Lichess указан с позиции соперника после нашего хода:
@@ -565,14 +591,6 @@
         switch (move.category) {
             case "loss":
                 return { type: "cp", value: Math.max(1200, 2500 - dtzAbs * 10) };
-            case "blessed-loss":
-            case "maybe-loss":
-                return { type: "cp", value: 40 };
-            case "draw":
-                return { type: "cp", value: 0 };
-            case "cursed-win":
-            case "maybe-win":
-                return { type: "cp", value: -40 };
             case "win":
                 return { type: "cp", value: -Math.max(1200, 2500 - dtzAbs * 10) };
             default:
@@ -588,7 +606,9 @@
             return cached.slice(0, Math.max(1, maxMoves));
         }
         const effectiveTimeout = Math.max(120, Math.min(2000, Math.round(timeoutMs || TABLEBASE_DEFAULT_TIMEOUT_MS)));
+        abortActiveTablebase();
         const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        activeTablebaseController = controller;
         const timeoutId = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
         try {
             const url = `${TABLEBASE_API_URL}?fen=${encodeURIComponent(fen.trim())}`;
@@ -622,10 +642,12 @@
         finally {
             if (timeoutId !== null)
                 clearTimeout(timeoutId);
+            if (activeTablebaseController === controller) {
+                activeTablebaseController = null;
+            }
         }
     }
-    function stopActiveSearch() {
-        tablebaseSeq++;
+    function cancelStockfishSearch() {
         if (nextSearch) {
             nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
             nextSearch = null;
@@ -639,13 +661,21 @@
             scheduleEmergencyReset(currentSearch);
         }
     }
+    function stopActiveSearch() {
+        tablebaseSeq++;
+        abortActiveTablebase();
+        cancelStockfishSearch();
+    }
     function calculateMove(fen, options = {}) {
         return new Promise(async (resolve) => {
             const reqSeq = ++tablebaseSeq;
+            abortActiveTablebase();
             if (typeof fen !== "string" || !fen.trim()) {
                 resolve({ ...EMPTY_SEARCH_RESULT });
                 return;
             }
+            // Немедленно прерываем устаревший расчёт Stockfish, чтобы не жечь CPU во время ожидания книги/эндшпильной базы
+            cancelStockfishSearch();
             const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
             let bookMoves = [];
             let bookSource = "";
@@ -655,14 +685,22 @@
                     if (bookMoves.length > 0)
                         bookSource = "CaroKann";
                 }
-                if (bookMoves.length === 0 && self.OpeningBook && self.OpeningBook.isLoaded()) {
-                    bookMoves = self.OpeningBook.lookup(fen, requestedPV);
-                    if (bookMoves.length > 0)
-                        bookSource = "OpeningBook";
+                if (bookMoves.length === 0 && self.OpeningBook) {
+                    if (!self.OpeningBook.isLoaded() && typeof self.OpeningBook.init === "function") {
+                        await self.OpeningBook.init();
+                        if (reqSeq !== tablebaseSeq) {
+                            resolve({ ...CANCELLED_SEARCH_RESULT });
+                            return;
+                        }
+                    }
+                    if (self.OpeningBook.isLoaded()) {
+                        bookMoves = self.OpeningBook.lookup(fen, requestedPV);
+                        if (bookMoves.length > 0)
+                            bookSource = "OpeningBook";
+                    }
                 }
             }
             if (bookMoves.length > 0) {
-                stopActiveSearch();
                 console.log(`📖 [${bookSource} PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
                 resolve({
                     cancelled: false,
@@ -674,14 +712,14 @@
                 });
                 return;
             }
-            if (!options.skipBook && canProbeTablebase(fen)) {
+            if (!options.skipBook && !options.skipTablebase && canProbeTablebase(fen)) {
                 const tbMoves = await lookupTablebase(fen, requestedPV, options.tablebaseTimeoutMs);
                 if (reqSeq !== tablebaseSeq) {
                     resolve({ ...CANCELLED_SEARCH_RESULT });
                     return;
                 }
                 if (tbMoves && tbMoves.length > 0) {
-                    stopActiveSearch();
+                    cancelStockfishSearch();
                     console.log(`📚 [Syzygy Tablebase PV=${requestedPV}] Ходы:`, tbMoves.map((m) => m.move).join(", "));
                     resolve({
                         cancelled: false,
@@ -741,6 +779,7 @@
                 multiPV: req.multiPV,
                 preferCaroKann: Boolean(req.preferCaroKann),
                 skipBook: Boolean(req.skipBook),
+                skipTablebase: Boolean(req.skipTablebase),
                 tablebaseTimeoutMs: req.tablebaseTimeoutMs
             }).then((res) => {
                 try {

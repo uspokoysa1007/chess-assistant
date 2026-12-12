@@ -220,17 +220,27 @@
     let bookView = null;
     let totalEntries = 0;
     let initPromise = null;
+    let initAttempts = 0;
+    const MAX_INIT_ATTEMPTS = 2;
     function init() {
+        if (isLoaded())
+            return Promise.resolve(true);
         if (initPromise)
             return initPromise;
+        if (initAttempts >= MAX_INIT_ATTEMPTS)
+            return Promise.resolve(false);
         if (!extApi || !extApi.runtime || typeof extApi.runtime.getURL !== "function" || typeof fetch !== "function") {
             return Promise.resolve(false);
         }
+        initAttempts++;
         const url = extApi.runtime.getURL("background/book.bin");
         initPromise = fetch(url)
             .then((res) => {
-            if (!res.ok)
-                throw new Error("HTTP " + res.status);
+            if (!res.ok) {
+                const err = new Error("HTTP " + res.status);
+                err.status = res.status;
+                throw err;
+            }
             return res.arrayBuffer();
         })
             .then((buf) => {
@@ -240,10 +250,14 @@
         })
             .catch((err) => {
             const msg = err && typeof err === "object" && "message" in err ? String(err.message) : err;
+            const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
             console.warn("📖 [OpeningBook] Книга не загружена, используется только Stockfish:", msg);
             bookView = null;
             totalEntries = 0;
-            initPromise = null;
+            // При постоянном 404 не спамим повторными запросами; при временной ошибке даём 1 повторную попытку
+            if (status !== 404 && initAttempts < MAX_INIT_ATTEMPTS) {
+                initPromise = null;
+            }
             return false;
         });
         return initPromise;
@@ -327,23 +341,49 @@
         if (turnPart === "w") {
             hash ^= POLYGLOT_RANDOM_64[780];
         }
-        return { hash, squares };
+        const turn = turnPart === "b" ? "b" : "w";
+        return { hash, squares, turn };
     }
     function computeHash(fen) {
         const parsed = parseBoardAndHash(fen);
         return parsed ? parsed.hash : null;
     }
-    function decodePolyglotMove(rawMove, squares) {
+    function decodePolyglotMove(rawMove, squares, turn) {
+        if ((rawMove & 0x8000) !== 0)
+            return "";
         const toFile = rawMove & 7;
         const toRank = (rawMove >> 3) & 7;
         const fromFile = (rawMove >> 6) & 7;
         const fromRank = (rawMove >> 9) & 7;
         const promo = (rawMove >> 12) & 7;
-        const uci = FILES[fromFile] + (fromRank + 1) + FILES[toFile] + (toRank + 1) + PROMOS[promo];
+        if (promo > 4)
+            return "";
         const fromSq = fromRank * 8 + fromFile;
+        const toSq = toRank * 8 + toFile;
+        if (fromSq === toSq)
+            return "";
+        const rawUci = FILES[fromFile] + (fromRank + 1) + FILES[toFile] + (toRank + 1) + PROMOS[promo];
         const piece = squares ? squares[fromSq] : "";
-        if ((piece === "K" || piece === "k") && CASTLING_NORM[uci]) {
-            return CASTLING_NORM[uci];
+        if (squares) {
+            if (!piece)
+                return "";
+            if (turn && (piece === piece.toUpperCase()) !== (turn === "w")) {
+                return "";
+            }
+        }
+        const uci = ((piece === "K" || piece === "k") && CASTLING_NORM[rawUci]) ? CASTLING_NORM[rawUci] : rawUci;
+        if (squares && turn) {
+            const destFile = uci.charCodeAt(2) - 97;
+            const destRank = uci.charCodeAt(3) - 49;
+            if (destFile < 0 || destFile > 7 || destRank < 0 || destRank > 7)
+                return "";
+            const destPiece = squares[destRank * 8 + destFile];
+            if (destPiece && (destPiece === destPiece.toUpperCase()) === (turn === "w")) {
+                return "";
+            }
+            if (promo > 0 && piece.toLowerCase() !== "p") {
+                return "";
+            }
         }
         return uci;
     }
@@ -376,7 +416,9 @@
             const weight = bookView.getUint16(offset + 10, false);
             if (weight <= 0)
                 continue;
-            const uci = decodePolyglotMove(rawMove, parsed.squares);
+            const uci = decodePolyglotMove(rawMove, parsed.squares, parsed.turn);
+            if (!uci)
+                continue;
             const prevWeight = byMove.get(uci);
             if (prevWeight === undefined || weight > prevWeight) {
                 byMove.set(uci, weight);

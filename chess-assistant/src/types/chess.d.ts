@@ -61,6 +61,7 @@ interface AnalyzePositionMessage {
   multiPV?: number;
   preferCaroKann?: boolean;
   skipBook?: boolean;
+  skipTablebase?: boolean;
   tablebaseTimeoutMs?: number;
 }
 

@@ -42,6 +42,7 @@ interface SearchOptions {
   multiPV?: number;
   preferCaroKann?: boolean;
   skipBook?: boolean;
+  skipTablebase?: boolean;
   tablebaseTimeoutMs?: number;
 }
 
@@ -244,7 +245,7 @@ function initStockfish() {
             // Не сбрасываем активный слой, если на новой глубине пока прилетел только промежуточный bound без полного хода
             if (!isBound || activeDepth === 0) {
               const activeValid = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
-              const completedValid = completedCandidates.filter((c) => c && c.move).length;
+              const completedValid = completedCandidates.filter((c) => c && c.move && !c.isBound).length;
               if (activeValid > 0 && (activeValid >= completedValid || completedValid === 0)) {
                 completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
                 completedDepth = activeDepth;
@@ -329,7 +330,7 @@ function initStockfish() {
             }
 
             const validCount = activeDepthCandidates.filter((c) => c && c.move && !c.isBound).length;
-            const completedCount = completedCandidates.filter((c) => c && c.move).length;
+            const completedCount = completedCandidates.filter((c) => c && c.move && !c.isBound).length;
             if (!isBound && (validCount >= currentMultiPV || (validCount >= completedCount && idx + 1 >= currentMultiPV))) {
               completedCandidates = activeDepthCandidates.map((c) => (c ? { ...c } : null));
               completedDepth = activeDepth;
@@ -636,6 +637,16 @@ const TABLEBASE_DEFAULT_TIMEOUT_MS = 450;
 const TABLEBASE_CACHE_LIMIT = 256;
 const tablebaseCache = new Map<string, MoveCandidate[]>();
 let tablebaseSeq = 0;
+let activeTablebaseController: AbortController | null = null;
+
+function abortActiveTablebase(): void {
+  if (activeTablebaseController) {
+    try {
+      activeTablebaseController.abort();
+    } catch (_) {}
+    activeTablebaseController = null;
+  }
+}
 
 function countFenPieces(fen: string): number {
   if (typeof fen !== "string") return 32;
@@ -655,8 +666,10 @@ function canProbeTablebase(fen: string): boolean {
   const parts = fen.trim().split(/\s+/);
   if (parts.length < 3) return false;
   if (parts[2] && parts[2] !== "-") return false;
+  const halfMove = parseInt(parts[4] || "0", 10);
+  if (!Number.isNaN(halfMove) && halfMove >= 70) return false;
   const pieces = countFenPieces(fen);
-  return pieces >= 2 && pieces <= 7;
+  return pieces >= 3 && pieces <= 7;
 }
 
 function getTablebaseCacheKey(fen: string): string {
@@ -666,6 +679,19 @@ function getTablebaseCacheKey(fen: string): string {
 function tablebaseMoveToScore(move: LichessTablebaseMove): EvaluationScore {
   if (move.checkmate) {
     return { type: "mate", value: 1 };
+  }
+  if (move.stalemate || move.insufficient_material) {
+    return { type: "cp", value: 0 };
+  }
+  // Для ничьих по правилу 50 ходов (blessed-loss / cursed-win) не показываем ложный мат из dtm
+  if (move.category === "blessed-loss" || move.category === "maybe-loss") {
+    return { type: "cp", value: 40 };
+  }
+  if (move.category === "draw") {
+    return { type: "cp", value: 0 };
+  }
+  if (move.category === "cursed-win" || move.category === "maybe-win") {
+    return { type: "cp", value: -40 };
   }
   if (typeof move.dtm === "number" && move.dtm !== 0) {
     // dtm в ответе Lichess указан с позиции соперника после нашего хода:
@@ -679,14 +705,6 @@ function tablebaseMoveToScore(move: LichessTablebaseMove): EvaluationScore {
   switch (move.category) {
     case "loss":
       return { type: "cp", value: Math.max(1200, 2500 - dtzAbs * 10) };
-    case "blessed-loss":
-    case "maybe-loss":
-      return { type: "cp", value: 40 };
-    case "draw":
-      return { type: "cp", value: 0 };
-    case "cursed-win":
-    case "maybe-win":
-      return { type: "cp", value: -40 };
     case "win":
       return { type: "cp", value: -Math.max(1200, 2500 - dtzAbs * 10) };
     default:
@@ -707,7 +725,9 @@ async function lookupTablebase(
   }
 
   const effectiveTimeout = Math.max(120, Math.min(2000, Math.round(timeoutMs || TABLEBASE_DEFAULT_TIMEOUT_MS)));
+  abortActiveTablebase();
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  activeTablebaseController = controller;
   const timeoutId = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
 
   try {
@@ -737,11 +757,13 @@ async function lookupTablebase(
     return null;
   } finally {
     if (timeoutId !== null) clearTimeout(timeoutId);
+    if (activeTablebaseController === controller) {
+      activeTablebaseController = null;
+    }
   }
 }
 
-function stopActiveSearch(): void {
-  tablebaseSeq++;
+function cancelStockfishSearch(): void {
   if (nextSearch) {
     nextSearch.resolve({ ...CANCELLED_SEARCH_RESULT });
     nextSearch = null;
@@ -756,14 +778,24 @@ function stopActiveSearch(): void {
   }
 }
 
+function stopActiveSearch(): void {
+  tablebaseSeq++;
+  abortActiveTablebase();
+  cancelStockfishSearch();
+}
+
 function calculateMove(fen: string, options: SearchOptions = {}): Promise<AnalysisResponse> {
   return new Promise(async (resolve) => {
     const reqSeq = ++tablebaseSeq;
+    abortActiveTablebase();
 
     if (typeof fen !== "string" || !fen.trim()) {
       resolve({ ...EMPTY_SEARCH_RESULT });
       return;
     }
+
+    // Немедленно прерываем устаревший расчёт Stockfish, чтобы не жечь CPU во время ожидания книги/эндшпильной базы
+    cancelStockfishSearch();
 
     const requestedPV = Math.max(1, Math.min(5, options.multiPV || desiredMultiPV));
     let bookMoves: BookMoveCandidate[] = [];
@@ -773,13 +805,21 @@ function calculateMove(fen: string, options: SearchOptions = {}): Promise<Analys
         bookMoves = self.OpeningBook.lookupCaroKann(fen, requestedPV);
         if (bookMoves.length > 0) bookSource = "CaroKann";
       }
-      if (bookMoves.length === 0 && self.OpeningBook && self.OpeningBook.isLoaded()) {
-        bookMoves = self.OpeningBook.lookup(fen, requestedPV);
-        if (bookMoves.length > 0) bookSource = "OpeningBook";
+      if (bookMoves.length === 0 && self.OpeningBook) {
+        if (!self.OpeningBook.isLoaded() && typeof self.OpeningBook.init === "function") {
+          await self.OpeningBook.init();
+          if (reqSeq !== tablebaseSeq) {
+            resolve({ ...CANCELLED_SEARCH_RESULT });
+            return;
+          }
+        }
+        if (self.OpeningBook.isLoaded()) {
+          bookMoves = self.OpeningBook.lookup(fen, requestedPV);
+          if (bookMoves.length > 0) bookSource = "OpeningBook";
+        }
       }
     }
     if (bookMoves.length > 0) {
-      stopActiveSearch();
       console.log(`📖 [${bookSource} PV=${requestedPV}] Ходы:`, bookMoves.map((m) => m.move).join(", "));
       resolve({
         cancelled: false,
@@ -792,14 +832,14 @@ function calculateMove(fen: string, options: SearchOptions = {}): Promise<Analys
       return;
     }
 
-    if (!options.skipBook && canProbeTablebase(fen)) {
+    if (!options.skipBook && !options.skipTablebase && canProbeTablebase(fen)) {
       const tbMoves = await lookupTablebase(fen, requestedPV, options.tablebaseTimeoutMs);
       if (reqSeq !== tablebaseSeq) {
         resolve({ ...CANCELLED_SEARCH_RESULT });
         return;
       }
       if (tbMoves && tbMoves.length > 0) {
-        stopActiveSearch();
+        cancelStockfishSearch();
         console.log(`📚 [Syzygy Tablebase PV=${requestedPV}] Ходы:`, tbMoves.map((m) => m.move).join(", "));
         resolve({
           cancelled: false,
@@ -866,6 +906,7 @@ extApi.runtime.onMessage.addListener((rawRequest, _sender, sendResponse) => {
       multiPV: req.multiPV,
       preferCaroKann: Boolean(req.preferCaroKann),
       skipBook: Boolean(req.skipBook),
+      skipTablebase: Boolean(req.skipTablebase),
       tablebaseTimeoutMs: req.tablebaseTimeoutMs
     }).then((res) => {
       try {

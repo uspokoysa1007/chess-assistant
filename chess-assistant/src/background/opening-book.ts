@@ -224,6 +224,7 @@
   interface ParsedPolyglotBoard {
     hash: bigint;
     squares: string[];
+    turn: ChessColor;
   }
 
   interface CaroKannEntry {
@@ -234,17 +235,26 @@
   let bookView: DataView | null = null;
   let totalEntries = 0;
   let initPromise: Promise<boolean> | null = null;
+  let initAttempts = 0;
+  const MAX_INIT_ATTEMPTS = 2;
 
   function init(): Promise<boolean> {
+    if (isLoaded()) return Promise.resolve(true);
     if (initPromise) return initPromise;
+    if (initAttempts >= MAX_INIT_ATTEMPTS) return Promise.resolve(false);
     if (!extApi || !extApi.runtime || typeof extApi.runtime.getURL !== "function" || typeof fetch !== "function") {
       return Promise.resolve(false);
     }
 
+    initAttempts++;
     const url = extApi.runtime.getURL("background/book.bin");
     initPromise = fetch(url)
       .then((res) => {
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!res.ok) {
+          const err = new Error("HTTP " + res.status) as Error & { status?: number };
+          err.status = res.status;
+          throw err;
+        }
         return res.arrayBuffer();
       })
       .then((buf) => {
@@ -254,10 +264,14 @@
       })
       .catch((err: unknown) => {
         const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : err;
+        const status = err && typeof err === "object" && "status" in err ? Number((err as { status: unknown }).status) : 0;
         console.warn("📖 [OpeningBook] Книга не загружена, используется только Stockfish:", msg);
         bookView = null;
         totalEntries = 0;
-        initPromise = null;
+        // При постоянном 404 не спамим повторными запросами; при временной ошибке даём 1 повторную попытку
+        if (status !== 404 && initAttempts < MAX_INIT_ATTEMPTS) {
+          initPromise = null;
+        }
         return false;
       });
 
@@ -345,7 +359,8 @@
       hash ^= POLYGLOT_RANDOM_64[780];
     }
 
-    return { hash, squares };
+    const turn: ChessColor = turnPart === "b" ? "b" : "w";
+    return { hash, squares, turn };
   }
 
   function computeHash(fen: string): bigint | null {
@@ -353,19 +368,40 @@
     return parsed ? parsed.hash : null;
   }
 
-  function decodePolyglotMove(rawMove: number, squares: string[] | null): string {
+  function decodePolyglotMove(rawMove: number, squares: string[] | null, turn?: ChessColor): string {
+    if ((rawMove & 0x8000) !== 0) return "";
     const toFile = rawMove & 7;
     const toRank = (rawMove >> 3) & 7;
     const fromFile = (rawMove >> 6) & 7;
     const fromRank = (rawMove >> 9) & 7;
     const promo = (rawMove >> 12) & 7;
+    if (promo > 4) return "";
 
-    const uci = FILES[fromFile] + (fromRank + 1) + FILES[toFile] + (toRank + 1) + PROMOS[promo];
     const fromSq = fromRank * 8 + fromFile;
-    const piece = squares ? squares[fromSq] : "";
+    const toSq = toRank * 8 + toFile;
+    if (fromSq === toSq) return "";
 
-    if ((piece === "K" || piece === "k") && CASTLING_NORM[uci]) {
-      return CASTLING_NORM[uci];
+    const rawUci = FILES[fromFile] + (fromRank + 1) + FILES[toFile] + (toRank + 1) + PROMOS[promo];
+    const piece = squares ? squares[fromSq] : "";
+    if (squares) {
+      if (!piece) return "";
+      if (turn && (piece === piece.toUpperCase()) !== (turn === "w")) {
+        return "";
+      }
+    }
+
+    const uci = ((piece === "K" || piece === "k") && CASTLING_NORM[rawUci]) ? CASTLING_NORM[rawUci] : rawUci;
+    if (squares && turn) {
+      const destFile = uci.charCodeAt(2) - 97;
+      const destRank = uci.charCodeAt(3) - 49;
+      if (destFile < 0 || destFile > 7 || destRank < 0 || destRank > 7) return "";
+      const destPiece = squares[destRank * 8 + destFile];
+      if (destPiece && (destPiece === destPiece.toUpperCase()) === (turn === "w")) {
+        return "";
+      }
+      if (promo > 0 && piece.toLowerCase() !== "p") {
+        return "";
+      }
     }
     return uci;
   }
@@ -399,7 +435,8 @@
       const weight = bookView.getUint16(offset + 10, false);
       if (weight <= 0) continue;
 
-      const uci = decodePolyglotMove(rawMove, parsed.squares);
+      const uci = decodePolyglotMove(rawMove, parsed.squares, parsed.turn);
+      if (!uci) continue;
       const prevWeight = byMove.get(uci);
       if (prevWeight === undefined || weight > prevWeight) {
         byMove.set(uci, weight);
